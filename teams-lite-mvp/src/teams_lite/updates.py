@@ -16,12 +16,14 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 import urllib.request
 
 RELEASES_API = "https://api.github.com/repos/BastianMoyano/Trans-lite-team/releases/latest"
 DOWNLOAD_PREFIX = "https://github.com/BastianMoyano/Trans-lite-team/releases/download/"
 INSTALLER_PREFIX = "TeamsLite-Setup-"
 INSTALLING_FILE = "installing.json"
+INSTALL_GRACE_SECONDS = 15 * 60  # a silent install re-checks the 2.4 GB model; give it time before giving up
 _VERSION = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _CHUNK = 1 << 20
@@ -164,35 +166,52 @@ def start_installer(command: list[str], *, popen: Callable[..., object] = subpro
           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def mark_installing(folder: str | Path, version: str) -> None:
-    """Remember the version being installed, to show its notes once it runs."""
+def installer_matches(path: Path, sha256: str | None) -> bool:
+    """Whether the downloaded installer is still exactly the verified one, checked again right before it runs."""
+    try:
+        return bool(sha256) and Path(path).is_file() and _sha256(Path(path)) == str(sha256).lower()
+    except OSError:
+        return False
+
+
+def mark_installing(folder: str | Path, version: str, *, now: float | None = None) -> None:
+    """Remember the version being installed and when, to show its notes once it runs."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / INSTALLING_FILE).write_text(json.dumps({"version": version}), encoding="utf-8")
+    started = time.time() if now is None else now
+    (folder / INSTALLING_FILE).write_text(json.dumps({"version": version, "started": started}), encoding="utf-8")
 
 
-def take_whats_new(folder: str | Path, current: str) -> tuple[str, str] | None:
+def _remove(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass  # the installer that opened the app may still hold its file: it goes next time
+
+
+def take_whats_new(folder: str | Path, current: str, *, now: float | None = None) -> tuple[str, str] | None:
     """(version, notes) the first time the installed update runs; then its files are cleaned up.
 
-    When the running version is not the one being installed, the install did not happen: the
-    marker is dropped and the downloaded installer stays, to be offered again.
+    When the running version is not the one being installed, either the silent installer is still
+    working (the app was reopened by hand: the marker stays for a while) or the install did not
+    happen (the marker is dropped; the downloaded installer stays, to be offered again).
     """
     folder = Path(folder)
     marker = folder / INSTALLING_FILE
     try:
-        version = str(json.loads(marker.read_text(encoding="utf-8")).get("version", ""))
-    except (OSError, ValueError, AttributeError):
+        data = json.loads(marker.read_text(encoding="utf-8"))
+        version, started = str(data.get("version", "")), float(data.get("started", 0))
+    except (OSError, ValueError, AttributeError, TypeError):
         return None
-    marker.unlink(missing_ok=True)
     if version != current:
+        if (time.time() if now is None else now) - started > INSTALL_GRACE_SECONDS:
+            _remove(marker)
         return None
-    notes_file = notes_path(folder, version)
     try:
-        notes = notes_file.read_text(encoding="utf-8")
+        notes = notes_path(folder, version).read_text(encoding="utf-8")
     except OSError:
         notes = ""
-    for stale in folder.glob(f"{INSTALLER_PREFIX}*.exe"):
-        stale.unlink(missing_ok=True)
-    for stale in folder.glob("novedades-*.md"):
-        stale.unlink(missing_ok=True)
+    _remove(marker)
+    for stale in [*folder.glob(f"{INSTALLER_PREFIX}*.exe"), *folder.glob("novedades-*.md")]:
+        _remove(stale)
     return version, notes

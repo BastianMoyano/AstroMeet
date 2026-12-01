@@ -1801,7 +1801,8 @@ class UpdateBannerUiTests(unittest.TestCase):
             finally:
                 window.close()
 
-    VERIFIED = UpdateInfo('0.2.0', 'https://example/page', 'https://example/setup.exe', 'ab' * 32,
+    VERIFIED = UpdateInfo('0.2.0', 'https://example/page', 'https://example/setup.exe',
+                          __import__('hashlib').sha256(b'x').hexdigest(),  # what the fake download writes
                           '## Novedades\n- Repaso antes de la reunión')
 
     def _window(self, d):
@@ -1849,6 +1850,11 @@ class UpdateBannerUiTests(unittest.TestCase):
                 start.assert_not_called()  # never while recording
                 self.assertIn('Detén la grabación', window.status_label.text())
                 window.recorder = None
+                window._busy = True
+                window.update_button.click()
+                start.assert_not_called()  # nor while a transcription runs
+                self.assertIn('termine la transcripción', window.status_label.text())
+                window._busy = False
 
                 window.update_button.click()
                 command = start.call_args.args[0]
@@ -1872,6 +1878,22 @@ class UpdateBannerUiTests(unittest.TestCase):
             command = start.call_args.args[0]
             self.assertIn('/VERYSILENT', command)
             self.assertNotIn('/RELAUNCH=1', command)
+
+    def test_an_installer_changed_after_its_download_is_never_run(self):
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch('teams_lite.app.download_update', side_effect=self._downloaded(d)), \
+                mock.patch('teams_lite.app.start_installer') as start:
+            window = self._window(d)
+            try:
+                window.show_update(self.VERIFIED)
+                self._wait(lambda: not window.update_button.isHidden())
+                (Path(d) / '.updates' / 'TeamsLite-Setup-0.2.0.exe').write_bytes(b'swapped')
+                window.update_button.click()
+                start.assert_not_called()
+                self.assertIn('cambió', window.status_label.text())
+            finally:
+                window.close()
+            start.assert_not_called()  # closing does not run it either
 
     def test_a_failed_download_falls_back_to_the_browser(self):
         from teams_lite.updates import UpdateError

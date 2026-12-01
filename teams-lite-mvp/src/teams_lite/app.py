@@ -97,6 +97,7 @@ from .updates import (
     check_for_update,
     download_update,
     installer_command,
+    installer_matches,
     mark_installing,
     start_installer,
     take_whats_new,
@@ -1790,11 +1791,19 @@ class MainWindow(QMainWindow):
         if self.recorder is not None:
             self._set_status("Detén la grabación antes de actualizar.", tone="warning")
             return
+        if self._busy:
+            self._set_status("Espera a que termine la transcripción antes de actualizar.", tone="warning")
+            return
         if self._install_update(relaunch=True):
             self.close()
 
     def _install_update(self, *, relaunch: bool) -> bool:
         if self._update_installer is None or self._update is None or self._update_started:
+            return False
+        if not installer_matches(self._update_installer, self._update.installer_sha256):
+            # Changed on disk since it was verified: never run it; the next start downloads it again.
+            self._update_installer = None
+            self._set_status("El instalador descargado cambió; no se usará.", tone="error")
             return False
         folder = self._updates_dir()
         try:

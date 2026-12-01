@@ -4,16 +4,20 @@ import io
 import json
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from teams_lite import __version__
 from teams_lite.updates import (
+    INSTALL_GRACE_SECONDS,
     UpdateError,
     UpdateInfo,
     check_for_update,
     download_update,
     installer_command,
+    installer_matches,
     mark_installing,
     parse_version,
     start_installer,
@@ -170,13 +174,70 @@ class InstallTests(unittest.TestCase):
             (folder / "TeamsLite-Setup-0.2.0.exe").write_bytes(b"x")
             (folder / "novedades-0.2.0.md").write_text("## Novedades", encoding="utf-8")
             mark_installing(folder, "0.2.0")
-            self.assertIsNone(take_whats_new(folder, "0.1.0"))  # the install did not happen
+            later = time.time() + INSTALL_GRACE_SECONDS + 1
+            self.assertIsNone(take_whats_new(folder, "0.1.0", now=later))  # the install did not happen
             self.assertFalse((folder / "installing.json").exists())
+            self.assertTrue((folder / "TeamsLite-Setup-0.2.0.exe").exists())  # kept, to be offered again
 
             mark_installing(folder, "0.2.0")
             self.assertEqual(("0.2.0", "## Novedades"), take_whats_new(folder, "0.2.0"))
             self.assertEqual([], list(folder.iterdir()))  # marker, installer and notes are cleaned up
             self.assertIsNone(take_whats_new(folder, "0.2.0"))  # only once
+
+    def test_whats_new_survives_a_locked_installer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "TeamsLite-Setup-0.2.0.exe").write_bytes(b"x")
+            (folder / "novedades-0.2.0.md").write_text("N", encoding="utf-8")
+            mark_installing(folder, "0.2.0")
+            real = Path.unlink
+
+            def locked(self, missing_ok=False):
+                if self.suffix == ".exe":
+                    raise PermissionError(32, "in use")  # the installer that started the app is still running
+                return real(self, missing_ok=missing_ok)
+
+            with mock.patch.object(Path, "unlink", locked):
+                self.assertEqual(("0.2.0", "N"), take_whats_new(folder, "0.2.0"))
+
+    def test_an_install_still_running_keeps_its_marker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            mark_installing(folder, "0.2.0")
+            # Reopened by hand while the silent installer works: still the old version.
+            self.assertIsNone(take_whats_new(folder, "0.1.0"))
+            self.assertTrue((folder / "installing.json").exists())
+            later = time.time() + INSTALL_GRACE_SECONDS + 1
+            self.assertIsNone(take_whats_new(folder, "0.1.0", now=later))  # long after: the install failed
+            self.assertFalse((folder / "installing.json").exists())
+
+    def test_only_an_installer_that_still_matches_is_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "TeamsLite-Setup-0.2.0.exe"
+            path.write_bytes(PAYLOAD)
+            self.assertTrue(installer_matches(path, hashlib.sha256(PAYLOAD).hexdigest()))
+            path.write_bytes(PAYLOAD + b"changed after the download")
+            self.assertFalse(installer_matches(path, hashlib.sha256(PAYLOAD).hexdigest()))
+            self.assertFalse(installer_matches(Path(tmp) / "missing.exe", hashlib.sha256(PAYLOAD).hexdigest()))
+
+
+class DownloadEdgeTests(DownloadUpdateTests):
+    def test_stale_part_and_tampered_target_are_never_used(self):
+        self.folder.mkdir(parents=True)
+        (self.folder / "TeamsLite-Setup-0.2.0.exe.part").write_bytes(b"evil")
+        (self.folder / "TeamsLite-Setup-0.2.0.exe").write_bytes(b"evil")
+        path = download_update(self._info(), self.folder, opener=self._opener())
+        self.assertEqual(PAYLOAD, path.read_bytes())
+        self.assertFalse((self.folder / "TeamsLite-Setup-0.2.0.exe.part").exists())
+
+    def test_a_cut_download_keeps_nothing(self):
+        class Cut(_Response):
+            def read(self, n=-1):
+                raise http.client.IncompleteRead(b"")
+
+        with self.assertRaises(UpdateError):
+            download_update(self._info(), self.folder, opener=lambda request, timeout: Cut(PAYLOAD))
+        self.assertEqual([], [p.name for p in self.folder.iterdir() if p.suffix != ".md"])
 
 
 if __name__ == "__main__":
