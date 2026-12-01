@@ -91,6 +91,7 @@ from .sharing import PackageError, export_meeting, import_meeting, read_package,
 from .storage import Storage
 from .backup_ui import BackupCard
 from .followup import previous_filing
+from .hours_ui import HoursCard
 from .people import load_people
 from .tasks import meeting_day, meeting_recap, overdue_tasks
 from .tasks_ui import TasksPage
@@ -1435,6 +1436,9 @@ class MainWindow(QMainWindow):
             "delete": _render_svg("trash", COLORS["danger"], 14),
         })
         page.changed.connect(self._library_changed)
+        self.hours_card = HoursCard(self.store, page)
+        page.layout().addWidget(self.hours_card)
+        self.hours_card.status.connect(self._set_status)
         self.backup_card = BackupCard(self.store, page)
         page.layout().addWidget(self.backup_card)
         self.backup_card.status.connect(self._set_status)
@@ -1715,6 +1719,8 @@ class MainWindow(QMainWindow):
             self.preview_page.refresh()  # screenshots may have been added since the last visit
         elif self.pages.currentWidget() is self.tasks_page:
             self.tasks_page.reload_filters()  # minutes, organizations or projects may have changed
+        elif self.pages.currentWidget() is self.admin_page:
+            self.hours_card.refresh()  # meetings may have finished or moved since the last visit
 
     def _build_header(self) -> SectionHeader:
         header = SectionHeader("Grabar")

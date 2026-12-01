@@ -3297,6 +3297,42 @@ class CallPromptUiTests(_DataDirUiCase):
             window.close()
 
 
+class HoursCardUiTests(_DataDirUiCase):
+    def test_hours_by_client_and_project_and_their_export(self):
+        storage = Storage(self.data)
+        zenith = storage.create_organization('Zenith')
+        crm = storage.create_project(zenith, 'CRM')
+        meeting = storage.create_meeting('Daily', organization_id=zenith, project_id=crm)
+        with storage._connect() as db:
+            db.execute("UPDATE meetings SET started_utc='2026-12-01T13:00:00+00:00', "
+                       "ended_utc='2026-12-01T14:30:00+00:00', status='completed' WHERE id=?", (meeting,))
+        window = self._window()
+        try:
+            card = window.hours_card
+            self.assertIs(card.parent(), window.admin_page)  # under Organización
+            card.today = lambda: date(2026, 12, 4)
+            card.period_combo.setCurrentIndex(card.period_combo.findData('semana'))
+            self.assertEqual([('Zenith', 'CRM', '1', '1 h 30 min')],
+                             [tuple(card.table.item(row, column).text() for column in range(4))
+                              for row in range(card.table.rowCount())])
+            self.assertEqual('Total: 1 reunión · 1 h 30 min', card.total_label.text())
+            card.period_combo.setCurrentIndex(card.period_combo.findData('mes_anterior'))
+            self.assertEqual(0, card.table.rowCount())
+            self.assertEqual('Sin reuniones en este período.', card.total_label.text())
+            self.assertFalse(card.export_button.isEnabled())
+
+            card.period_combo.setCurrentIndex(card.period_combo.findData('todo'))
+            target = self.out / 'horas.csv'
+            card.choose_export_path = lambda suggested: str(target)
+            card.export_button.click()
+            lines = target.read_bytes().decode('utf-8').lstrip('﻿').splitlines()
+            self.assertEqual(['Organización;Proyecto;Reuniones;Horas;Duración', 'Zenith;CRM;1;1,50;1:30',
+                              'Total;;1;1,50;1:30'], lines)
+            self.assertEqual('Se exportaron las horas a horas.csv.', window.status_label.text())
+        finally:
+            window.close()
+
+
 class BackupCardUiTests(_DataDirUiCase):
     def _card(self, window, folder):
         card = window.backup_card

@@ -209,6 +209,10 @@ This builds the executable and then `dist/installer/TeamsLite-Setup-<version>.ex
 
 Uninstalling removes the program and the Parakeet model it downloaded (other folders in `%LOCALAPPDATA%\TeamsLite\models` stay); recorded meetings in `%LOCALAPPDATA%\TeamsLite\data` are kept. Meeting minutes still need the `claude` or `codex` CLI installed and signed in by each user; the installer does not bundle them.
 
+### Hours in meetings
+
+The **Horas en reuniones** card in Organización adds up the length of finished meetings (start to end) by organization and project for *Esta semana* (Monday to Sunday), *Este mes* (the default), *Mes anterior* or *Todo*, counting each meeting on the local day it started; meetings in the Cofre count as *Cofre de reuniones* and those without a project as *Sin proyecto*. It refreshes each time Organización opens. **Exportar…** saves it as a CSV for Excel in Spanish (`;` between columns, UTF-8 with BOM) with *Organización, Proyecto, Reuniones, Horas* (decimal, e.g. `1,50`) and *Duración* (`1:30`), plus a total row.
+
 ### Backup
 
 The **Respaldo** card in Organización copies the meetings once a day, without their audio, to `OneDrive - <work>\AstroMeet\Respaldo` (the work OneDrive, else the personal one; **Cambiar carpeta…** picks another). It copies a consistent snapshot of `meetings.sqlite3` and every other file of the data folder that changed (minutes, transcripts, tasks, OCR attendees, screenshots, chat history, `people.json`), skipping audio (`.wav`), `data/.chat/` and `data/.updates/`: a few MB. The first check runs a minute after AstroMeet opens and then every hour, so it backs up once per day; **Respaldar ahora** runs it at once, and the card shows the last backup. Settings live in `data/backup.json`; *Respaldar cada día (sin el audio)* turns it off. The backup folder can never be inside the data folder, or contain it. Files of meetings deleted later stay in the backup.
@@ -324,6 +328,8 @@ src/teams_lite/
   backup.py         daily backup without audio and restore (backup.json)
   backup_ui.py      Respaldo card in Organización
   decisions.py      decisions of the minutes and the Tareas export (CSV)
+  hours.py          meeting hours by organization and project, CSV export
+  hours_ui.py       Horas en reuniones card in Organización
   room.py           Astro's rooms: section headers, room backdrop, side-rail lantern, illustrated empty states
   chat.py           chat workspace and multi-turn Claude/Codex sessions
   chat_ui.py        chat panel shown in Grabar and Biblioteca
