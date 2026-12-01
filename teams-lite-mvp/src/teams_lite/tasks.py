@@ -16,6 +16,7 @@ from pathlib import Path
 
 from .followup import earlier_meetings
 from .minutes import load_minutes
+from .people import load_people, people_lookup, person_key
 from .search import normalize
 from .storage import ANY, Storage
 
@@ -51,6 +52,7 @@ class MeetingTask:
     due_date: date
     due_estimated: bool  # the minutes gave no readable date: DEFAULT_BUSINESS_DAYS after the meeting
     completed_in_meeting: bool = False  # the minutes' Fecha says "Realizado": done unless reopened by hand
+    owner_said: str = ""  # the owner as the minutes wrote it; `owner` is their person's name (people.json)
 
     def is_overdue(self, today: date) -> bool:
         return not self.done and self.due_date < today
@@ -216,13 +218,16 @@ def completed_in_minutes(due_text: str) -> bool:
 def list_tasks(store: Storage, *, organization_id=ANY, project_id=ANY) -> list[MeetingTask]:
     """Tasks of the meetings filed in a place (ANY ignores a filter), newest meeting first."""
     result: list[MeetingTask] = []
+    lookup = people_lookup(load_people(store.root))
     for meeting in store.list_meetings(organization_id=organization_id, project_id=project_id):
-        result.extend(_meeting_tasks(store, meeting) or [])
+        result.extend(_meeting_tasks(store, meeting, lookup) or [])
     return result
 
 
-def _meeting_tasks(store: Storage, meeting: dict) -> list[MeetingTask] | None:
-    """The tasks of one meeting's minutes; None when it has no minutes."""
+def _meeting_tasks(store: Storage, meeting: dict, lookup: dict[str, str] | None = None) -> list[MeetingTask] | None:
+    """The tasks of one meeting's minutes, owners shown as their person; None when it has no minutes."""
+    if lookup is None:
+        lookup = people_lookup(load_people(store.root))
     folder = store.root / meeting["id"]
     try:
         minutes = load_minutes(folder)
@@ -236,9 +241,10 @@ def _meeting_tasks(store: Storage, meeting: dict) -> list[MeetingTask] | None:
     for task in parse_tasks(minutes):
         key = task_key(task.text, task.owner)
         completed = completed_in_minutes(task.due)
-        tasks.append(MeetingTask(meeting["id"], str(meeting["title"]), task.text, task.owner, task.due,
+        owner = lookup.get(person_key(task.owner), task.owner)
+        tasks.append(MeetingTask(meeting["id"], str(meeting["title"]), task.text, owner, task.due,
                                  key, key in done or (completed and key not in reopened),
-                                 *due_date(task.due, day), completed_in_meeting=completed))
+                                 *due_date(task.due, day), completed_in_meeting=completed, owner_said=task.owner))
     return tasks
 
 

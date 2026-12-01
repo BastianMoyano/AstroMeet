@@ -248,6 +248,7 @@ The left menu has five sections, each drawn as one of Astro's rooms: a header wi
     Luis: Migrar el CRM (vie 04/12)
     ```
     Estimated dates say *estimada*; done tasks are left out, and the button is off when nothing is pending.
+  - **Personas.** Minutes often name one person in several ways (*luis*, *Luis P.*). **Personas…** lists every spelling with its number of tasks; select some, give the person's name (suggested from the attendees the OCR saw, else the fullest spelling) and **Unir**. Tareas, the owner filter and *Copiar para Teams* then show that name; **Separar** undoes it. People are kept in `data/people.json`; each task's done state stays keyed by what the minutes said, so merging never changes which tasks are done. *Generar minuta* also tells the AI these names (*Personas conocidas: …*), so new minutes use them in *Responsable*.
   - **Due dates and overdue tasks.** The *Fecha* column shows when each task is due, as *vie 04/12*. It is read from what the minutes say, counted from the day of the meeting: a date (*2026-12-15*, *15/12*, *15 de diciembre*; a day and month earlier than the meeting means next year), *hoy*, *mañana*, *pasado mañana*, or a weekday (*viernes* is the next Friday after the meeting). A task without a date it can read (*No indicado*, *próxima semana*) is due **5 business days** (Monday to Friday; holidays are not known) after its meeting, as follow-ups usually are, and shows *(estimada)*; the tooltip says what the minutes wrote. A task whose *Fecha* says *Realizado* (or *Hecho*, *Completado*, *Terminado*) was done during the meeting: it starts checked and shows *Hecha en la reunión*; unchecking it keeps it pending (saved as `reopened` in `tasks.json`). A task not done whose date has passed shows *Vencida* in red, and the title counts them (*3 pendientes · 2 vencidas*). A few seconds after AstroMeet opens, the status line and Astro say *Tienes 2 tareas vencidas. Están en Tareas.*; nothing is said when none are overdue.
 - **Organización** creates, renames and deletes organizations and projects. A stats bar shows how many organizations, projects and filed meetings there are and how many meetings wait in the Cofre. Each row shows its meeting count, the project column is titled with the selected organization, and empty lists say what to do next. Names are unique, ignoring case (projects within their organization). Deleting an organization sends its meetings to the Cofre; deleting a project keeps its meetings in the organization without a project. Meetings are never deleted from here.
 
@@ -308,6 +309,8 @@ src/teams_lite/
   tasks.py          task table of the minutes, due dates and done state (tasks.json)
   tasks_ui.py       Tareas section
   followup.py       earlier meetings with the same title: recap and filing
+  people.py         people and the spellings of their names (people.json)
+  people_ui.py      Personas window in Tareas
   room.py           Astro's rooms: section headers, room backdrop, side-rail lantern, illustrated empty states
   chat.py           chat workspace and multi-turn Claude/Codex sessions
   chat_ui.py        chat panel shown in Grabar and Biblioteca

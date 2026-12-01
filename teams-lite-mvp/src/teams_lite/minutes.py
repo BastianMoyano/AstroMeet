@@ -7,7 +7,7 @@ scratch folder, and only its final answer is written to data/<meeting>/minutes.m
 """
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import date
 from pathlib import Path
 import shutil
@@ -199,6 +199,7 @@ def generate_minutes(
     which: Callable[[str], str | None] = shutil.which,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     meeting_day: date | None = None,
+    people: Sequence[str] = (),
 ) -> Path:
     """Ask the CLI for the minutes and save them; previous minutes survive any failure.
 
@@ -212,6 +213,10 @@ def generate_minutes(
     if executable is None:
         raise MinutesError(f"No se encontró la CLI '{cli}' en el PATH; instálala e inicia sesión.")
     when = f"\n\nLa reunión fue el {_WEEKDAYS[meeting_day.weekday()]} {meeting_day:%d/%m/%Y}." if meeting_day else ""
+    if people:
+        # Names the user gathered in Personas: the Tareas table then uses one spelling per person.
+        when += (f"\n\nPersonas conocidas: {', '.join(people)}. En Responsable usa estos nombres cuando se refieran "
+                 "a ellas.")
     stdin_text = f"{MINUTES_PROMPT}{when}\n\n<transcripcion>\n{transcript.strip()}\n</transcripcion>\n"
     with tempfile.TemporaryDirectory(prefix="teams-lite-minutes-") as scratch:
         output_path = Path(scratch) / "minutes.md"

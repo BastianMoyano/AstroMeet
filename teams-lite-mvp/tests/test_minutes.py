@@ -72,6 +72,18 @@ class MinutesTests(unittest.TestCase):
         self.assertIn("dd/mm/aaaa", MINUTES_PROMPT)
         self.assertIn('"Realizado"', MINUTES_PROMPT)
 
+    def test_the_ai_gets_the_names_of_known_people(self):
+        runner = FakeRunner()
+        with tempfile.TemporaryDirectory() as meeting_dir:
+            generate_minutes(TRANSCRIPT, meeting_dir, cli="claude", runner=runner, which=which,
+                             people=["Luis Pérez", "Ana Gómez"])
+            stdin = runner.calls[0]["stdin"]
+            self.assertIn("Personas conocidas: Luis Pérez, Ana Gómez. En Responsable usa estos nombres cuando "
+                          "se refieran a ellas.", stdin)
+            self.assertLess(stdin.index("Personas conocidas"), stdin.index("\n<transcripcion>\n"))
+            generate_minutes(TRANSCRIPT, meeting_dir, cli="claude", runner=runner, which=which)
+            self.assertNotIn("Personas conocidas", runner.calls[1]["stdin"])
+
     def test_without_a_meeting_day_no_date_is_given(self):
         runner = FakeRunner()
         with tempfile.TemporaryDirectory() as meeting_dir:
