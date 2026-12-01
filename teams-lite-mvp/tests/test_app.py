@@ -3898,6 +3898,32 @@ class TasksSectionUiTests(_DataDirUiCase):
         finally:
             window.close()
 
+    def test_astro_says_which_tasks_are_due_today_every_morning(self):
+        from datetime import datetime
+        storage = Storage(self.data)
+        self._meeting(storage, 'Seguimiento', '| Llamar al cliente | Bea | hoy |\n| Migrar el CRM | Luis | viernes |\n'
+                      '| Revisar el contrato | Ana | viernes |\n')
+        window = self._window()
+        try:
+            window._warn_overdue_tasks(date(2026, 12, 4))  # Friday: two due today, one overdue
+            self.assertEqual('Hoy vencen 2 tareas y hay 1 vencida. Están en Tareas.', window.status_label.text())
+            self.assertEqual('Hoy vencen 2 tareas y hay 1 vencida. Están en Tareas.', window.mascot.bubble.text())
+            window._warn_overdue_tasks(date(2026, 12, 1))
+            self.assertEqual('Hoy vence 1 tarea. Está en Tareas.', window.status_label.text())
+
+            # Left open overnight: the notice comes again the next morning, once, from 8:00.
+            window.status_label.setText('')
+            window._morning_task_notice(datetime(2026, 12, 4, 7, 30))
+            self.assertEqual('', window.status_label.text())  # too early
+            window._morning_task_notice(datetime(2026, 12, 4, 8, 5))
+            self.assertEqual('Hoy vencen 2 tareas y hay 1 vencida. Están en Tareas.', window.status_label.text())
+            window.status_label.setText('')
+            window._morning_task_notice(datetime(2026, 12, 4, 11, 0))
+            self.assertEqual('', window.status_label.text())  # once per day
+            self.assertTrue(window._morning_timer.isActive())
+        finally:
+            window.close()
+
     def test_on_start_astro_warns_about_overdue_tasks(self):
         storage = Storage(self.data)
         self._meeting(storage, 'Seguimiento', '| Llamar al cliente | Bea | hoy |\n| Migrar el CRM | Luis | viernes |\n')
@@ -3914,7 +3940,7 @@ class TasksSectionUiTests(_DataDirUiCase):
             self.assertEqual('Tienes 2 tareas vencidas. Están en Tareas.', window.status_label.text())
 
             window.status_label.setText('')
-            window._warn_overdue_tasks(date(2026, 12, 1))  # nothing overdue: nothing to say
+            window._warn_overdue_tasks(date(2026, 11, 30))  # nothing due nor overdue: nothing to say
             self.assertEqual('', window.status_label.text())
         finally:
             window.close()
