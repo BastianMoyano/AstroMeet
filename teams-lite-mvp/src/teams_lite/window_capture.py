@@ -94,9 +94,14 @@ def select_teams_window(
     return max(matches, key=lambda window: (window.area, window.title.casefold(), window.handle))
 
 
-# Teams toolbars whose title has the same "<name> | Microsoft Teams" shape as a meeting window.
+# Titles with the same "<name> | Microsoft Teams" shape as a meeting window that are not meetings: the
+# sharing toolbars, and the main window when no chat or channel is selected ("Chat | Microsoft Teams").
 _NOT_MEETINGS = {"sharing control bar", "barra de control de uso compartido", "meeting compact view",
-                 "vista compacta de la reunión"}
+                 "vista compacta de la reunión",
+                 "chat", "actividad", "activity", "calendario", "calendar", "equipos", "teams", "llamadas", "calls",
+                 "onedrive", "archivos", "files", "aplicaciones", "apps", "copilot", "personas", "people",
+                 "comunidades", "communities", "planner", "notificaciones", "notifications", "configuración",
+                 "settings", "ayuda", "help", "buscar", "search", "guardado", "saved", "microsoft teams"}
 
 
 def meeting_title_from_windows(windows: Iterable[TeamsWindow], suffix: str = "Microsoft Teams") -> str | None:

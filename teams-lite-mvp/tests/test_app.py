@@ -3391,9 +3391,12 @@ class CallRecapUiTests(_DataDirUiCase):
         window = self._window()
         window._call_timer.stop()
         window._call_watcher = CallWatcher(confirm_seconds=0)
-        mock.patch('teams_lite.app.microphone_users', return_value=self.TEAMS_IN_CALL).start()
-        self.title = mock.patch('teams_lite.app.teams_meeting_title', return_value='Daily Zenith').start()
-        self.addCleanup(mock.patch.stopall)
+        # Stop only these patches: stopall would also lift the module-wide guard against real Teams windows.
+        for patcher in (mock.patch('teams_lite.app.microphone_users', return_value=self.TEAMS_IN_CALL),
+                        mock.patch('teams_lite.app.teams_meeting_title', return_value='Daily Zenith')):
+            started = patcher.start()
+            self.addCleanup(patcher.stop)
+        self.title = started
         return window
 
     RECAP = 'La última Daily Zenith dejó 1 tarea pendiente, 1 vencida.'
@@ -3464,8 +3467,9 @@ class CallEndPromptUiTests(_DataDirUiCase):
         window.recorder = mock.Mock()  # recording, without opening real audio devices
         window.mascot.set_recording(True)
         window.stop_recording = mock.Mock()
-        self.users = mock.patch('teams_lite.app.microphone_users', return_value=self.TEAMS_IN_CALL).start()
-        self.addCleanup(mock.patch.stopall)
+        patcher = mock.patch('teams_lite.app.microphone_users', return_value=self.TEAMS_IN_CALL)
+        self.users = patcher.start()
+        self.addCleanup(patcher.stop)  # not stopall: it would lift the module-wide Teams window guard
         return window
 
     def _hang_up(self, window):
