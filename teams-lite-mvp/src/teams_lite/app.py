@@ -1331,6 +1331,7 @@ class MainWindow(QMainWindow):
             default_cli=self.config.minutes_cli,
         )
         page.open_meeting.connect(self.open_meeting)
+        page.open_search_hit.connect(self.open_search_hit)
         page.rename_meeting.connect(self.rename_meeting)
         page.move_meeting.connect(self.move_meeting)
         page.export_meeting.connect(self.export_meeting)
@@ -1590,6 +1591,16 @@ class MainWindow(QMainWindow):
         self._show_placement_of(meeting_id)
         self._refresh()
         self._select_meeting_row(meeting_id)
+
+    def open_search_hit(self, meeting_id: str, source: str, seconds: float | None) -> None:
+        """Open a meeting found by the Biblioteca search on the transcript line or the minutes that matched."""
+        self.open_meeting(meeting_id)
+        if self._selected_meeting_id() != meeting_id:
+            return
+        if source == "transcript" and seconds is not None:
+            self._jump_to_transcript(seconds)
+        elif source == "minutes":
+            self._set_view("minutes")
 
     def _show_section(self, row: int) -> None:
         if row < 0:
