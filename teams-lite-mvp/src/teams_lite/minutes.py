@@ -8,6 +8,7 @@ scratch folder, and only its final answer is written to data/<meeting>/minutes.m
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import date
 from pathlib import Path
 import shutil
 import subprocess
@@ -19,6 +20,7 @@ MINUTES_FILE = "minutes.md"
 SUPPORTED_CLIS = ("claude", "codex")
 CLI_LABELS = {"claude": "Claude", "codex": "Codex"}
 DEFAULT_TIMEOUT_SECONDS = 600
+_WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 
 MINUTES_PROMPT = """Redacta la minuta de la reunión cuya transcripción aparece al final, entre etiquetas <transcripcion>.
 
@@ -26,6 +28,9 @@ Reglas:
 - Escribe en el idioma de la transcripción, en Markdown, y responde solo con la minuta.
 - Secciones: Objetivo, Asistentes, Temas tratados, Decisiones, Tareas, Pendientes.
 - En Tareas usa una tabla con las columnas Tarea, Responsable y Fecha; si algo no se dijo, escribe "No indicado".
+- En Fecha escribe la fecha como dd/mm/aaaa. Si se dijo un día relativo ("el viernes", "mañana", "en dos semanas"),
+  calcúlalo desde la fecha de la reunión cuando se indique. Si la tarea ya se completó durante la reunión,
+  escribe "Realizado".
 - "Local" es la persona que grabó la reunión; "Remoto" agrupa a participantes remotos no identificados.
 - La línea "Asistentes (detectados por OCR)", si existe, lista a quienes se vieron en pantalla.
 - "Momentos marcados como importantes", si existe, son instantes que quien grabó señaló: relaciónalos con lo
@@ -193,8 +198,12 @@ def generate_minutes(
     runner: Runner = run_cli,
     which: Callable[[str], str | None] = shutil.which,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    meeting_day: date | None = None,
 ) -> Path:
-    """Ask the CLI for the minutes and save them; previous minutes survive any failure."""
+    """Ask the CLI for the minutes and save them; previous minutes survive any failure.
+
+    `meeting_day` lets the AI turn "el viernes" into a real date in the Tareas table.
+    """
     if cli not in SUPPORTED_CLIS:
         raise MinutesError(f"CLI no soportada para minutas: {cli} (usa claude o codex).")
     if not transcript.strip():
@@ -202,7 +211,8 @@ def generate_minutes(
     executable = which(cli)
     if executable is None:
         raise MinutesError(f"No se encontró la CLI '{cli}' en el PATH; instálala e inicia sesión.")
-    stdin_text = f"{MINUTES_PROMPT}\n\n<transcripcion>\n{transcript.strip()}\n</transcripcion>\n"
+    when = f"\n\nLa reunión fue el {_WEEKDAYS[meeting_day.weekday()]} {meeting_day:%d/%m/%Y}." if meeting_day else ""
+    stdin_text = f"{MINUTES_PROMPT}{when}\n\n<transcripcion>\n{transcript.strip()}\n</transcripcion>\n"
     with tempfile.TemporaryDirectory(prefix="teams-lite-minutes-") as scratch:
         output_path = Path(scratch) / "minutes.md"
         code, stdout, stderr = runner(_command(cli, executable, output_path), stdin_text, scratch, timeout)

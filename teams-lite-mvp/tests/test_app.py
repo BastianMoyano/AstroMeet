@@ -962,8 +962,8 @@ class MinutesUiTests(unittest.TestCase):
     def test_generate_minutes_uses_selected_cli_and_shows_the_result(self):
         calls = []
 
-        def fake_generate(transcript, meeting_dir, *, cli):
-            calls.append((transcript, Path(meeting_dir), cli))
+        def fake_generate(transcript, meeting_dir, *, cli, meeting_day):
+            calls.append((transcript, Path(meeting_dir), cli, meeting_day))
             (Path(meeting_dir) / 'minutes.md').write_text('# Minuta\n\n## Decisiones\n- Migrar antes del 30\n', encoding='utf-8')
             return Path(meeting_dir) / 'minutes.md'
 
@@ -977,8 +977,11 @@ class MinutesUiTests(unittest.TestCase):
                 window.generate_minutes_button.click()
                 self._wait(lambda: window.view_minutes_button.isChecked())
 
-                transcript, called_dir, cli = calls[0]
+                transcript, called_dir, cli, day = calls[0]
                 self.assertEqual('codex', cli)
+                from teams_lite.tasks import meeting_day
+                # The AI gets the meeting's local day to turn "el viernes" into a date.
+                self.assertEqual(meeting_day(Storage(d).get_meeting(meeting_id)['started_utc']), day)
                 self.assertEqual(meeting_dir.resolve(), called_dir.resolve())
                 self.assertTrue(transcript.startswith('Asistentes (detectados por OCR): Ana Pérez'))
                 self.assertIs(window.transcript_stack.currentWidget(), window.minutes_view)
@@ -3377,6 +3380,24 @@ class TasksSectionUiTests(_DataDirUiCase):
 
             page.table.item(0, 0).setCheckState(Qt.CheckState.Checked)  # a done task is never overdue
             self.assertEqual('2 pendientes · 1 vencida · 1 hecha', page.summary.text())
+        finally:
+            window.close()
+
+    def test_a_task_done_in_the_meeting_says_so_until_reopened(self):
+        storage = Storage(self.data)
+        self._meeting(storage, 'Seguimiento', '| Enviar el acta | Ana | Realizado |\n')
+        window = self._tasks_window(date(2026, 12, 9))
+        try:
+            window.side_nav.setCurrentRow(2)
+            page = window.tasks_page
+            page.hide_done.setChecked(False)
+            self.assertEqual([('Enviar el acta', 'Ana', 'Hecha en la reunión', 'Seguimiento')], self._rows(page))
+            self.assertEqual(Qt.CheckState.Checked, page.table.item(0, 0).checkState())
+            self.assertEqual('0 pendientes · 1 hecha', page.summary.text())
+
+            page.table.item(0, 0).setCheckState(Qt.CheckState.Unchecked)  # it was not really finished
+            self.assertEqual('Vencida · mar 08/12 (estimada)', self._rows(page)[0][2])
+            self.assertEqual('1 pendiente · 1 vencida', page.summary.text())
         finally:
             window.close()
 

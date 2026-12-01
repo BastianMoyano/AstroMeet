@@ -4,6 +4,7 @@ import sys
 import tempfile
 import time
 import unittest
+from datetime import date
 from pathlib import Path
 
 from teams_lite.minutes import (
@@ -57,6 +58,25 @@ class MinutesTests(unittest.TestCase):
             # The model runs in an empty scratch folder, not next to the meeting data.
             self.assertNotEqual(Path(meeting_dir), call["cwd"])
             self.assertFalse(call["cwd"].exists())
+
+    def test_the_ai_knows_the_meeting_day_to_write_real_task_dates(self):
+        runner = FakeRunner()
+        with tempfile.TemporaryDirectory() as meeting_dir:
+            generate_minutes(TRANSCRIPT, meeting_dir, cli="claude", runner=runner, which=which,
+                             meeting_day=date(2026, 12, 1))
+            stdin = runner.calls[0]["stdin"]
+            self.assertTrue(stdin.startswith(MINUTES_PROMPT))
+            self.assertIn("La reunión fue el martes 01/12/2026.", stdin)
+            self.assertLess(stdin.index("La reunión fue"), stdin.index("\n<transcripcion>\n"))
+        # The rules ask for dd/mm/aaaa dates counted from that day, and "Realizado" for tasks done in the meeting.
+        self.assertIn("dd/mm/aaaa", MINUTES_PROMPT)
+        self.assertIn('"Realizado"', MINUTES_PROMPT)
+
+    def test_without_a_meeting_day_no_date_is_given(self):
+        runner = FakeRunner()
+        with tempfile.TemporaryDirectory() as meeting_dir:
+            generate_minutes(TRANSCRIPT, meeting_dir, cli="claude", runner=runner, which=which)
+            self.assertNotIn("La reunión fue", runner.calls[0]["stdin"])
 
     def test_codex_reads_the_last_message_file_in_a_read_only_sandbox(self):
         runner = FakeRunner(stdout="progress noise", codex_output="# Minuta Codex\n")

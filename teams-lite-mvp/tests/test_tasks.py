@@ -133,6 +133,23 @@ class TaskStatusTests(unittest.TestCase):
                          [task.text for task in overdue_tasks(self.store, date(2026, 12, 9))])
 
 
+    def test_a_task_the_minutes_call_done_starts_done_and_can_be_reopened(self):
+        minutes = ('## Tareas\n| Tarea | Responsable | Fecha |\n|---|---|---|\n'
+                   '| Enviar el acta | Ana | Realizado |\n| Revisar el contrato | Luis | 04/12/2026 |\n')
+        meeting = self._meeting('Seguimiento', minutes)
+        folder = self.store.root / meeting
+        [sent, review] = list_tasks(self.store)
+        self.assertEqual((True, True), (sent.done, sent.completed_in_meeting))
+        self.assertEqual((False, False), (review.done, review.completed_in_meeting))
+        self.assertEqual(['Revisar el contrato'], [task.text for task in overdue_tasks(self.store, date(2027, 1, 1))])
+
+        set_done(folder, sent.key, False)  # it was not really finished
+        self.assertFalse(list_tasks(self.store)[0].done)
+        set_done(folder, sent.key, True)
+        self.assertTrue(list_tasks(self.store)[0].done)
+        self.assertEqual({'done': [sent.key]}, json.loads((folder / TASKS_FILE).read_text(encoding='utf-8')))
+
+
 class DueDateTests(unittest.TestCase):
     MEETING = date(2026, 12, 1)  # a Tuesday
 

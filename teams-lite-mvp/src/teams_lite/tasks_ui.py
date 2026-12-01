@@ -39,6 +39,8 @@ def _filter_value(data):
 
 def due_label(task: MeetingTask, today: date) -> str:
     """The Fecha cell: "vie 04/12", the year only when it is not this one, marked when estimated or overdue."""
+    if task.completed_in_meeting and task.done:
+        return "Hecha en la reunión"
     day = task.due_date
     label = f"{_WEEKDAYS[day.weekday()]} {day:%d/%m}" + (f"/{day:%Y}" if day.year != today.year else "")
     if task.due_estimated:

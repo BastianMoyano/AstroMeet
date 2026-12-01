@@ -49,6 +49,7 @@ class MeetingTask:
     done: bool
     due_date: date
     due_estimated: bool  # the minutes gave no readable date: DEFAULT_BUSINESS_DAYS after the meeting
+    completed_in_meeting: bool = False  # the minutes' Fecha says "Realizado": done unless reopened by hand
 
     def is_overdue(self, today: date) -> bool:
         return not self.done and self.due_date < today
@@ -114,7 +115,7 @@ def due_date(text: str, meeting_day: date) -> tuple[date, bool]:
     return add_business_days(meeting_day, DEFAULT_BUSINESS_DAYS), True
 
 
-def _meeting_day(started_utc) -> date:
+def meeting_day(started_utc) -> date:
     """The local calendar day a meeting started on."""
     try:
         return datetime.fromisoformat(str(started_utc)).astimezone().date()
@@ -162,27 +163,53 @@ def parse_tasks(minutes: str) -> list[Task]:
     return tasks
 
 
-def load_done(meeting_dir: str | Path) -> set[str]:
-    """Keys of the meeting's tasks marked done; a missing or damaged file means none."""
+def _load_keys(meeting_dir: str | Path, field: str) -> set[str]:
     try:
         data = json.loads((Path(meeting_dir) / TASKS_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return set()
-    done = data.get("done") if isinstance(data, dict) else None
-    return {key for key in done if isinstance(key, str)} if isinstance(done, list) else set()
+    keys = data.get(field) if isinstance(data, dict) else None
+    return {key for key in keys if isinstance(key, str)} if isinstance(keys, list) else set()
+
+
+def load_done(meeting_dir: str | Path) -> set[str]:
+    """Keys of the meeting's tasks marked done; a missing or damaged file means none."""
+    return _load_keys(meeting_dir, "done")
+
+
+def load_reopened(meeting_dir: str | Path) -> set[str]:
+    """Keys of tasks the minutes call done ("Realizado") but that were unchecked by hand."""
+    return _load_keys(meeting_dir, "reopened")
 
 
 def set_done(meeting_dir: str | Path, key: str, done: bool) -> None:
-    """Mark one task done or not, replacing the status file atomically."""
-    keys = load_done(meeting_dir)
+    """Mark one task done or not, replacing the status file atomically.
+
+    Unchecking also records the task as reopened, so a task the minutes call done stays pending.
+    """
+    keys, reopened = load_done(meeting_dir), load_reopened(meeting_dir)
     if done:
         keys.add(key)
+        reopened.discard(key)
     else:
         keys.discard(key)
+        reopened.add(key)
+    data: dict[str, list[str]] = {"done": sorted(keys)}
+    if reopened:
+        data["reopened"] = sorted(reopened)
     path = Path(meeting_dir) / TASKS_FILE
     temp = path.with_suffix(".json.tmp")
-    temp.write_text(json.dumps({"done": sorted(keys)}, ensure_ascii=False) + "\n", encoding="utf-8")
+    temp.write_text(json.dumps(data, ensure_ascii=False) + "\n", encoding="utf-8")
     os.replace(temp, path)
+
+
+_DONE_WORDS = {"realizado", "realizada", "hecho", "hecha", "completado", "completada", "terminado", "terminada"}
+
+
+def completed_in_minutes(due_text: str) -> bool:
+    """Whether the minutes' Fecha says the task was already done during the meeting ("Realizado")."""
+    words = normalize(due_text).replace(".", " ").split()
+    return bool(words) and words[0] in _DONE_WORDS
 
 
 def list_tasks(store: Storage, *, organization_id=ANY, project_id=ANY) -> list[MeetingTask]:
@@ -196,12 +223,14 @@ def list_tasks(store: Storage, *, organization_id=ANY, project_id=ANY) -> list[M
             minutes = None
         if not minutes:
             continue
-        done = load_done(folder)
-        meeting_day = _meeting_day(meeting["started_utc"])
+        done, reopened = load_done(folder), load_reopened(folder)
+        day = meeting_day(meeting["started_utc"])
         for task in parse_tasks(minutes):
             key = task_key(task.text, task.owner)
+            completed = completed_in_minutes(task.due)
             result.append(MeetingTask(meeting["id"], str(meeting["title"]), task.text, task.owner, task.due,
-                                      key, key in done, *due_date(task.due, meeting_day)))
+                                      key, key in done or (completed and key not in reopened),
+                                      *due_date(task.due, day), completed_in_meeting=completed))
     return result
 
 
