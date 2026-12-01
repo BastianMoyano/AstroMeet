@@ -2949,5 +2949,94 @@ class GalleryShareUiTests(_DataDirUiCase):
             window.close()
 
 
+class LibrarySearchUiTests(_DataDirUiCase):
+    def _meeting(self, storage, title, turns=(), minutes=None, **placement):
+        from teams_lite.transcription import TranscriptSegment, export_transcript
+        meeting = storage.create_meeting(title, **placement)
+        storage.finish_meeting(meeting)
+        folder = self.data / meeting
+        if turns:
+            export_transcript([TranscriptSegment(start, start + 4, 'remote', speaker, text)
+                               for start, speaker, text in turns],
+                              folder / 'transcript.json', folder / 'transcript.txt')
+        if minutes is not None:
+            (folder / 'minutes.md').write_text(minutes, encoding='utf-8')
+        return meeting
+
+    def test_search_lists_matching_lines_and_opens_the_transcript_line(self):
+        storage = Storage(self.data)
+        zenith = storage.create_organization('Zenith')
+        crm = storage.create_project(zenith, 'CRM')
+        target = self._meeting(storage, 'Daily CRM',
+                               [(0, 'Ana', 'Hola'), (30, 'Luis', 'La migración del CRM'), (60, 'Ana', 'Chau')],
+                               organization_id=zenith, project_id=crm)
+        self._meeting(storage, 'Otra', [(0, 'Ana', 'nada que ver')])
+        window = self._window()
+        try:
+            page = window.preview_page
+            window.side_nav.setCurrentRow(1)
+            page.search_box.setText('MIGRACION')
+            page.run_search()
+            self.assertIs(page.stack.currentWidget(), page.search_results)
+            self.assertEqual(1, page.search_results.count())
+            row = page.search_results.item(0).text()
+            self.assertIn('Daily CRM · Zenith › CRM', row)
+            self.assertIn('[00:30] Luis: La migración del CRM', row)
+
+            page.search_results.itemActivated.emit(page.search_results.item(0))
+            self.assertEqual(0, window.side_nav.currentRow())
+            self.assertEqual(target, window._selected_meeting_id())
+            self.assertIs(window.transcript_stack.currentWidget(), window.transcript_table)
+            self.assertEqual([1], [index.row() for index in window.transcript_table.selectionModel().selectedRows()])
+        finally:
+            window.close()
+
+    def test_a_minutes_hit_opens_the_minutes_and_clearing_restores_browsing(self):
+        storage = Storage(self.data)
+        meeting = self._meeting(storage, 'Kickoff', minutes='# Minuta\n\n## Decisiones\n- Usar Azure\n')
+        window = self._window()
+        try:
+            page = window.preview_page
+            window.side_nav.setCurrentRow(1)
+            browsing = page.stack.currentWidget()
+            page.search_box.setText('azure')  # typing searches by itself after a short pause
+            self._wait_for(lambda: page.stack.currentWidget() is page.search_results)
+            self.assertEqual(['Kickoff · Cofre de reuniones\nMinuta: Usar Azure'],
+                             [page.search_results.item(row).text() for row in range(page.search_results.count())])
+
+            page.search_box.setText('zzz-no-existe')
+            page.run_search()
+            self.assertIs(page.stack.currentWidget(), page.empty_label)
+            self.assertIn('zzz-no-existe', page.empty_label.text())
+
+            page.search_box.clear()
+            page.run_search()
+            self.assertIs(page.stack.currentWidget(), browsing)
+
+            page.search_box.setText('azure')
+            page.run_search()
+            page.search_results.itemActivated.emit(page.search_results.item(0))
+            self.assertEqual(meeting, window._selected_meeting_id())
+            self.assertIs(window.transcript_stack.currentWidget(), window.minutes_view)
+        finally:
+            window.close()
+
+    def test_a_breadcrumb_click_leaves_the_search(self):
+        storage = Storage(self.data)
+        self._meeting(storage, 'Atlas')
+        window = self._window()
+        try:
+            page = window.preview_page
+            window.side_nav.setCurrentRow(1)
+            page.search_box.setText('atlas')
+            page.run_search()
+            self.assertEqual(1, page.search_results.count())
+            page.go_to_level(0)
+            self.assertEqual('', page.search_box.text())
+            self.assertIs(page.stack.currentWidget(), page.grid)
+        finally:
+            window.close()
+
+
 if __name__ == '__main__':
     unittest.main()

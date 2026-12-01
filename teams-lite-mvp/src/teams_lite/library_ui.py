@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QPoint, QRect, QSize, Qt, Signal
+from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QInputDialog,
     QLabel,
+    QLineEdit,
     QListView,
     QListWidget,
     QListWidgetItem,
@@ -32,6 +33,7 @@ from PySide6.QtWidgets import (
 from .chat_ui import ChatPanel
 from .previews import meeting_thumbnail
 from .room import EmptyState, SectionHeader, room_pixmap
+from .search import MeetingSearch, SearchHit
 from .storage import ANY, Storage
 
 VAULT_LABEL = "Cofre de reuniones"
@@ -63,6 +65,24 @@ def _room_divider() -> QFrame:
 
 def _plural(count: int, singular: str, plural: str) -> str:
     return f"{count} {singular if count == 1 else plural}"
+
+
+def _short_clock(seconds: float) -> str:
+    whole = int(seconds)
+    hours, rest = divmod(whole, 3600)
+    minutes, secs = divmod(rest, 60)
+    return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes:02d}:{secs:02d}"
+
+
+def search_hit_line(hit: SearchHit) -> str:
+    """The matching line as the search results show it."""
+    if hit.source == "transcript":
+        clock = f"[{_short_clock(hit.seconds)}] " if hit.seconds is not None else ""
+        speaker = f"{hit.speaker}: " if hit.speaker else ""
+        return f"{clock}{speaker}{hit.text}"
+    if hit.source == "minutes":
+        return f"Minuta: {hit.text}"
+    return "Coincide el título"
 
 
 class _CountDelegate(QStyledItemDelegate):
@@ -117,6 +137,8 @@ class PreviewPage(QWidget):
     move_meeting = Signal(str)
     export_meeting = Signal(str)
     import_requested = Signal()
+    open_search_hit = Signal(str, str, object)  # meeting id, "transcript"/"minutes"/"title", seconds or None
+
     def __init__(
         self,
         store: Storage,
@@ -155,6 +177,12 @@ class PreviewPage(QWidget):
         self.grid_title.setObjectName("sectionTitle")
         header.addWidget(self.grid_title)
         header.addStretch(1)
+        self.search_box = QLineEdit()
+        self.search_box.setPlaceholderText("Buscar en transcripciones y minutas…")
+        self.search_box.setAccessibleName("Buscar reuniones")
+        self.search_box.setClearButtonEnabled(True)
+        self.search_box.setMinimumWidth(260)
+        header.addWidget(self.search_box)
         self.chat_button = QPushButton("Conversar con IA")
         self.chat_button.setObjectName("ghostButton")
         self.chat_button.setCheckable(True)
@@ -193,9 +221,18 @@ class PreviewPage(QWidget):
         self.meeting_list.setSpacing(4)
         self.meeting_list.setFrameShape(QFrame.Shape.NoFrame)
         self.meeting_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.search_results = QListWidget()
+        self.search_results.setObjectName("searchResults")
+        self.search_results.setSpacing(4)
+        self.search_results.setWordWrap(True)
+        self.search_results.setFrameShape(QFrame.Shape.NoFrame)
+        self.searcher = MeetingSearch(store)
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(250)  # search once typing pauses, not on every key
         self.empty_label = EmptyState("empty_library.png", art_height=90)
         self.stack = QStackedWidget()
-        for widget in (self.grid, self.meeting_list, self.empty_label):
+        for widget in (self.grid, self.meeting_list, self.search_results, self.empty_label):
             self.stack.addWidget(widget)
         # The project chat sits to the right of its meetings, inside the same section.
         self.chat_panel = ChatPanel(store.root, default_cli=default_cli)
@@ -223,6 +260,9 @@ class PreviewPage(QWidget):
         self.meeting_list.customContextMenuRequested.connect(self._meeting_menu)
         self.move_button.clicked.connect(self._request_move)
         self.import_button.clicked.connect(self.import_requested.emit)
+        self.search_box.textChanged.connect(lambda _text: self._search_timer.start())
+        self._search_timer.timeout.connect(self.refresh)
+        self.search_results.itemActivated.connect(self._open_search_hit)
         self.refresh()
 
     def current_placement(self) -> tuple[str | None, str | None] | None:
@@ -257,6 +297,14 @@ class PreviewPage(QWidget):
 
     def go_to_level(self, depth: int) -> None:
         self._path = self._path[:depth]
+        self.search_box.blockSignals(True)  # browsing elsewhere leaves the search
+        self.search_box.clear()
+        self.search_box.blockSignals(False)
+        self.refresh()
+
+    def run_search(self) -> None:
+        """Search for the text in the box now instead of after the typing pause."""
+        self._search_timer.stop()
         self.refresh()
 
     def selected_meeting_id(self) -> str | None:
@@ -268,6 +316,10 @@ class PreviewPage(QWidget):
     def refresh(self) -> None:
         self._drop_missing_levels()
         self._render_breadcrumb()
+        query = self.search_box.text().strip()
+        if query:
+            self._show_search(query)
+            return
         self.grid_title.setText(self._path[-1][2] if self._path else "Organizaciones")
         self.top_hint.setVisible(not self._path)
         meetings = self.visible_meetings()
@@ -391,6 +443,43 @@ class PreviewPage(QWidget):
         self.move_button.setEnabled(self.selected_meeting_id() is not None)
         self.chat_button.show()
         self.chat_button.setEnabled(bool(meetings))
+
+    def _show_search(self, query: str) -> None:
+        """Results replace the browsing view while the box has text; clearing it restores the view."""
+        self.grid_title.setText("Resultados de búsqueda")
+        self.top_hint.hide()
+        self.chat_button.setChecked(False)
+        self.chat_button.hide()
+        self.move_button.hide()
+        self.search_results.clear()
+        hits = self.searcher.search(query)
+        organizations = {org["id"]: org["name"] for org in self.store.list_organizations()}
+        projects: dict[str, dict[str, str]] = {}
+        for hit in hits:
+            if hit.organization_id is None:
+                place = VAULT_LABEL
+            else:
+                if hit.organization_id not in projects:
+                    projects[hit.organization_id] = {
+                        project["id"]: project["name"] for project in self.store.list_projects(hit.organization_id)
+                    }
+                place = organizations.get(hit.organization_id, "")
+                project = projects[hit.organization_id].get(hit.project_id) if hit.project_id else None
+                if project:
+                    place = f"{place} › {project}"
+            item = QListWidgetItem(f"{hit.title} · {place}\n{search_hit_line(hit)}")
+            item.setData(Qt.ItemDataRole.UserRole, (hit.meeting_id, hit.source, hit.seconds))
+            item.setToolTip(hit.text)
+            self.search_results.addItem(item)
+        if hits:
+            self.stack.setCurrentWidget(self.search_results)
+        else:
+            self.empty_label.setText(f"Sin resultados para «{query}».")
+            self.stack.setCurrentWidget(self.empty_label)
+
+    def _open_search_hit(self, item: QListWidgetItem) -> None:
+        meeting_id, source, seconds = item.data(Qt.ItemDataRole.UserRole)
+        self.open_search_hit.emit(meeting_id, source, seconds)
 
     def _enter(self, item: QListWidgetItem) -> None:
         target = item.data(Qt.ItemDataRole.UserRole)
