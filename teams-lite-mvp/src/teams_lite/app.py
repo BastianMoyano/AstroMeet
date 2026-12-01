@@ -93,7 +93,7 @@ from .backup_ui import BackupCard
 from .followup import previous_filing
 from .hours_ui import HoursCard
 from .people import load_people
-from .tasks import meeting_day, meeting_recap, overdue_tasks
+from .tasks import list_tasks, meeting_day, meeting_recap
 from .tasks_ui import TasksPage
 from .transcription import AudioSource, CapabilityError, export_transcript, transcribe_recordings
 from .updates import (
@@ -112,6 +112,7 @@ from .window_capture import FrameSampler, TeamsWindowUnavailable, capture_teams_
 
 
 OVERDUE_WARNING_DELAY_MS = 5_000
+MORNING_HOUR = 8  # the daily task notice comes from this local hour
 DEFAULT_MEETING_TITLE = "Reunión de Teams"  # replaced by the Teams meeting's subject when one is open
 
 COLORS = {
@@ -1162,18 +1163,45 @@ class MainWindow(QMainWindow):
         self._overdue_timer.setSingleShot(True)
         self._overdue_timer.timeout.connect(lambda: self._warn_overdue_tasks())
         self._overdue_timer.start(OVERDUE_WARNING_DELAY_MS)
+        # Left open overnight, AstroMeet says it again the next morning.
+        self._task_notice_day: date | None = None
+        self._morning_timer = QTimer(self)
+        self._morning_timer.timeout.connect(lambda: self._morning_task_notice())
+        self._morning_timer.start(15 * 60 * 1000)
+
+    def _morning_task_notice(self, now: datetime | None = None) -> None:
+        """Once per day, from MORNING_HOUR, the tasks due today and overdue."""
+        now = now or datetime.now()
+        if now.hour < MORNING_HOUR or self._task_notice_day == now.date():
+            return
+        self._warn_overdue_tasks(now.date())
+
+    @staticmethod
+    def _task_notice(due: int, overdue: int) -> str | None:
+        """ "Hoy vencen 2 tareas y hay 1 vencida. Están en Tareas.", for every task, whoever it belongs to."""
+        if due and overdue:
+            return (f"Hoy {'vence 1 tarea' if due == 1 else f'vencen {due} tareas'} y hay "
+                    f"{'1 vencida' if overdue == 1 else f'{overdue} vencidas'}. Están en Tareas.")
+        if due:
+            return "Hoy vence 1 tarea. Está en Tareas." if due == 1 else f"Hoy vencen {due} tareas. Están en Tareas."
+        if overdue:
+            return ("Tienes 1 tarea vencida. Está en Tareas." if overdue == 1
+                    else f"Tienes {overdue} tareas vencidas. Están en Tareas.")
+        return None
 
     def _warn_overdue_tasks(self, today: date | None = None) -> None:
-        """Say how many tasks are overdue, in the status line and through Astro; nothing when none are."""
+        """Say how many tasks are due today and overdue, in the status line and through Astro; nothing when none."""
+        today = today or date.today()
+        self._task_notice_day = today
         try:
-            count = len(overdue_tasks(self.store, today or date.today()))
+            pending = [task for task in list_tasks(self.store) if not task.done]
         except Exception as exc:  # noqa: BLE001 - a reminder must never break the app
-            print(f"Overdue tasks: {exc}", file=sys.stderr)
+            print(f"Task notice: {exc}", file=sys.stderr)
             return
-        if not count:
+        message = self._task_notice(sum(task.due_date == today for task in pending),
+                                    sum(task.is_overdue(today) for task in pending))
+        if message is None:
             return
-        message = ("Tienes 1 tarea vencida. Está en Tareas." if count == 1
-                   else f"Tienes {count} tareas vencidas. Están en Tareas.")
         self._set_status(message, tone="warning")
         if self.mascot_page.settings().enabled:
             self._astro_safely(self.mascot.say, message)
