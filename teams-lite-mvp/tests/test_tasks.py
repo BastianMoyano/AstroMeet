@@ -10,6 +10,7 @@ from teams_lite.tasks import (
     add_business_days,
     due_date,
     list_tasks,
+    meeting_recap,
     load_done,
     overdue_tasks,
     parse_tasks,
@@ -148,6 +149,37 @@ class TaskStatusTests(unittest.TestCase):
         set_done(folder, sent.key, True)
         self.assertTrue(list_tasks(self.store)[0].done)
         self.assertEqual({'done': [sent.key]}, json.loads((folder / TASKS_FILE).read_text(encoding='utf-8')))
+
+
+    def _started(self, meeting, when):
+        with self.store._connect() as db:
+            db.execute('UPDATE meetings SET started_utc=? WHERE id=?', (when, meeting))
+
+    def test_recap_of_the_last_meeting_with_the_same_title(self):
+        table = '## Tareas\n| Tarea | Responsable | Fecha |\n|---|---|---|\n'
+        old = self._meeting('Daily Zenith', table + '| Vieja | Ana | No indicado |\n')
+        self._started(old, '2026-11-20T15:00:00+00:00')
+        last = self._meeting('daily  zenith', table + '| Enviar la propuesta | Ana | 03/12/2026 |\n'
+                             '| Migrar el CRM | Luis | 15/12/2026 |\n| Revisar el contrato | Bea | 10/12/2026 |\n'
+                             '| Enviar el acta | Ana | Realizado |\n')
+        self._started(last, '2026-12-01T15:00:00+00:00')
+        current = self._meeting('Daily Zenith')  # the recording in progress: no minutes yet
+        self._started(current, '2026-12-09T15:00:00+00:00')
+        today = date(2026, 12, 9)
+
+        self.assertEqual('La última daily  zenith dejó 3 tareas pendientes, 1 vencida.',
+                         meeting_recap(self.store, 'Daily Zenith', today, exclude=current))
+        self.assertEqual('La última Daily Zenith todavía no tiene minuta.',
+                         meeting_recap(self.store, 'Daily Zenith', today))
+        self.assertIsNone(meeting_recap(self.store, 'Kickoff CRM', today))  # nothing to compare with
+
+        set_done(self.store.root / last, task_key('Enviar la propuesta', 'Ana'), True)
+        set_done(self.store.root / last, task_key('Migrar el CRM', 'Luis'), True)
+        self.assertEqual('La última daily  zenith dejó 1 tarea pendiente.',
+                         meeting_recap(self.store, 'DAILY ZENITH', today, exclude=current))
+        set_done(self.store.root / last, task_key('Revisar el contrato', 'Bea'), True)
+        self.assertEqual('La última daily  zenith no dejó tareas pendientes.',
+                         meeting_recap(self.store, 'Daily Zenith', today, exclude=current))
 
 
 class DueDateTests(unittest.TestCase):

@@ -29,6 +29,7 @@ class MascotSettings:
     character: str = DEFAULT_CHARACTER  # folder under data/mascots/
     ask_on_call: bool = True  # ask whether to record when a call app starts using the microphone
     ask_on_call_end: bool = True  # ask whether to stop when the recorded call lets go of the microphone
+    recap_on_call: bool = True  # say what the last meeting with the same Teams title left pending
 
 
 def load_mascot_settings(data_root: str | Path) -> MascotSettings:
@@ -52,7 +53,7 @@ def load_mascot_settings(data_root: str | Path) -> MascotSettings:
     if (isinstance(position, list) and len(position) == 2
             and all(isinstance(value, int) and not isinstance(value, bool) for value in position)):
         settings.position = (position[0], position[1])
-    for flag in ("sound", "motion", "ask_on_call", "ask_on_call_end"):
+    for flag in ("sound", "motion", "ask_on_call", "ask_on_call_end", "recap_on_call"):
         if isinstance(raw.get(flag), bool):
             setattr(settings, flag, raw[flag])
     if raw.get("scale") in SCALES and not isinstance(raw.get("scale"), bool):

@@ -3108,6 +3108,85 @@ class CallPromptUiTests(_DataDirUiCase):
             window.close()
 
 
+class CallRecapUiTests(_DataDirUiCase):
+    TEAMS_IN_CALL = [('MSTeams_8wekyb3d8bbwe', 100, 0)]
+    PROMPT = 'Parece que estás en una llamada de Teams. ¿Quieres grabar?'
+
+    def _last_daily(self):
+        storage = Storage(self.data)
+        meeting = storage.create_meeting('Daily Zenith')
+        storage.finish_meeting(meeting)
+        (self.data / meeting / 'minutes.md').write_text(
+            '## Tareas\n| Tarea | Responsable | Fecha |\n|---|---|---|\n| Migrar el CRM | Luis | 01/01/2020 |\n',
+            encoding='utf-8')
+        return storage
+
+    def _window_in_daily(self):
+        from teams_lite.call_detection import CallWatcher
+        window = self._window()
+        window._call_timer.stop()
+        window._call_watcher = CallWatcher(confirm_seconds=0)
+        mock.patch('teams_lite.app.microphone_users', return_value=self.TEAMS_IN_CALL).start()
+        self.title = mock.patch('teams_lite.app.teams_meeting_title', return_value='Daily Zenith').start()
+        self.addCleanup(mock.patch.stopall)
+        return window
+
+    RECAP = 'La última Daily Zenith dejó 1 tarea pendiente, 1 vencida.'
+
+    def test_the_recap_comes_with_the_question_to_record(self):
+        self._last_daily()
+        window = self._window_in_daily()
+        try:
+            window._check_for_call()
+            window._check_for_call()
+            self.assertEqual(f'{self.RECAP} {self.PROMPT}', window.mascot.bubble.text())
+            window.mascot.bubble.hide()
+            window._check_for_call()
+            self.assertTrue(window.mascot.bubble.isHidden())  # once per call
+        finally:
+            window.close()
+
+    def test_while_recording_astro_or_the_status_line_says_it_alone(self):
+        self._last_daily()
+        window = self._window_in_daily()
+        try:
+            window.recorder = mock.Mock()
+            window.meeting_id = 'otra'
+            window._check_for_call()
+            self.assertEqual(self.RECAP, window.mascot.bubble.text())
+            self.assertEqual(self.RECAP, window.status_label.text())
+        finally:
+            window.recorder = None
+            window.close()
+
+    def test_the_title_may_arrive_later_and_the_option_turns_it_off(self):
+        self._last_daily()
+        window = self._window_in_daily()
+        try:
+            window.recorder = mock.Mock()
+            self.title.return_value = None  # still in the lobby
+            window._check_for_call()
+            self.assertNotEqual(self.RECAP, window.status_label.text())
+            self.title.return_value = 'Daily Zenith'
+            window._check_for_call()
+            self.assertEqual(self.RECAP, window.status_label.text())
+        finally:
+            window.recorder = None
+            window.close()
+        window = self._window_in_daily()
+        try:
+            page = window.mascot_page
+            self.assertTrue(page.recap_on_call_checkbox.isChecked())
+            page.recap_on_call_checkbox.setChecked(False)
+            from teams_lite.mascot import load_mascot_settings
+            self.assertFalse(load_mascot_settings(self.data).recap_on_call)
+            window._check_for_call()
+            window._check_for_call()
+            self.assertEqual(self.PROMPT, window.mascot.bubble.text())
+        finally:
+            window.close()
+
+
 class CallEndPromptUiTests(_DataDirUiCase):
     TEAMS_IN_CALL = [('MSTeams_8wekyb3d8bbwe', 100, 0)]
     TEAMS_HUNG_UP = [('MSTeams_8wekyb3d8bbwe', 100, 200)]

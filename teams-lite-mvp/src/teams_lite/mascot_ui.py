@@ -448,6 +448,11 @@ class MascotSettingsPage(QWidget):
             "Si grabas una llamada y la aplicación suelta el micrófono unos segundos, Astro pregunta una vez"
         )
         self.ask_on_call_end_checkbox.setChecked(settings.ask_on_call_end)
+        self.recap_on_call_checkbox = QCheckBox("Repasar la reunión anterior cuando empieza una llamada")
+        self.recap_on_call_checkbox.setToolTip(
+            "Si la reunión de Teams se llama igual que una anterior, Astro dice cuántas tareas dejó pendientes"
+        )
+        self.recap_on_call_checkbox.setChecked(settings.recap_on_call)
         for checkbox in self._option_checkboxes():
             options.addWidget(checkbox)
         row = QHBoxLayout()
@@ -569,7 +574,7 @@ class MascotSettingsPage(QWidget):
 
     def _option_checkboxes(self) -> tuple[QCheckBox, ...]:
         return (self.show_checkbox, self.sound_checkbox, self.motion_checkbox, self.ask_on_call_checkbox,
-                self.ask_on_call_end_checkbox)
+                self.ask_on_call_end_checkbox, self.recap_on_call_checkbox)
 
     def _emit(self) -> None:
         self._settings.enabled = self.show_checkbox.isChecked()
@@ -577,6 +582,7 @@ class MascotSettingsPage(QWidget):
         self._settings.motion = self.motion_checkbox.isChecked()
         self._settings.ask_on_call = self.ask_on_call_checkbox.isChecked()
         self._settings.ask_on_call_end = self.ask_on_call_end_checkbox.isChecked()
+        self._settings.recap_on_call = self.recap_on_call_checkbox.isChecked()
         self._settings.title = self.title_input.text().strip() or DEFAULT_TITLE
         self._settings.organization_id = self.placement_picker.organization_id()
         self._settings.project_id = self.placement_picker.project_id()

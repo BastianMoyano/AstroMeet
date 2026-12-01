@@ -216,22 +216,64 @@ def list_tasks(store: Storage, *, organization_id=ANY, project_id=ANY) -> list[M
     """Tasks of the meetings filed in a place (ANY ignores a filter), newest meeting first."""
     result: list[MeetingTask] = []
     for meeting in store.list_meetings(organization_id=organization_id, project_id=project_id):
-        folder = store.root / meeting["id"]
-        try:
-            minutes = load_minutes(folder)
-        except (OSError, UnicodeDecodeError):
-            minutes = None
-        if not minutes:
-            continue
-        done, reopened = load_done(folder), load_reopened(folder)
-        day = meeting_day(meeting["started_utc"])
-        for task in parse_tasks(minutes):
-            key = task_key(task.text, task.owner)
-            completed = completed_in_minutes(task.due)
-            result.append(MeetingTask(meeting["id"], str(meeting["title"]), task.text, task.owner, task.due,
-                                      key, key in done or (completed and key not in reopened),
-                                      *due_date(task.due, day), completed_in_meeting=completed))
+        result.extend(_meeting_tasks(store, meeting) or [])
     return result
+
+
+def _meeting_tasks(store: Storage, meeting: dict) -> list[MeetingTask] | None:
+    """The tasks of one meeting's minutes; None when it has no minutes."""
+    folder = store.root / meeting["id"]
+    try:
+        minutes = load_minutes(folder)
+    except (OSError, UnicodeDecodeError):
+        minutes = None
+    if not minutes:
+        return None
+    done, reopened = load_done(folder), load_reopened(folder)
+    day = meeting_day(meeting["started_utc"])
+    tasks = []
+    for task in parse_tasks(minutes):
+        key = task_key(task.text, task.owner)
+        completed = completed_in_minutes(task.due)
+        tasks.append(MeetingTask(meeting["id"], str(meeting["title"]), task.text, task.owner, task.due,
+                                 key, key in done or (completed and key not in reopened),
+                                 *due_date(task.due, day), completed_in_meeting=completed))
+    return tasks
+
+
+def _same_title(title: str) -> str:
+    return " ".join(normalize(title).split())
+
+
+def meeting_recap(store: Storage, title: str, today: date, *, exclude: str | None = None) -> str | None:
+    """What the last meeting with this title left pending, said before a follow-up starts.
+
+    None when no earlier meeting has that title (ignoring case, accents and spacing); `exclude` is
+    the recording in progress, which may already carry the same title.
+    """
+    wanted = _same_title(title)
+    if not wanted:
+        return None
+    last = next((meeting for meeting in store.list_meetings()  # newest first
+                 if meeting["id"] != exclude and _same_title(str(meeting["title"])) == wanted), None)
+    if last is None:
+        return None
+    name = str(last["title"])
+    tasks = _meeting_tasks(store, last)
+    if tasks is None:
+        return f"La última {name} todavía no tiene minuta."
+    pending = [task for task in tasks if not task.done]
+    if not pending:
+        return f"La última {name} no dejó tareas pendientes."
+    said = f"La última {name} dejó {_count(len(pending), 'tarea pendiente', 'tareas pendientes')}"
+    overdue = sum(task.is_overdue(today) for task in pending)
+    if overdue:
+        said += ", " + _count(overdue, "vencida", "vencidas")
+    return said + "."
+
+
+def _count(number: int, singular: str, plural: str) -> str:
+    return f"{number} {singular if number == 1 else plural}"
 
 
 def overdue_tasks(store: Storage, today: date) -> list[MeetingTask]:
