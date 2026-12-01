@@ -2,13 +2,16 @@
 from __future__ import annotations
 
 from datetime import date
+from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QButtonGroup,
     QCheckBox,
+    QFileDialog,
     QComboBox,
     QFrame,
     QHBoxLayout,
@@ -22,6 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .decisions import MeetingDecision, list_decisions, section_csv
 from .library_ui import NO_PROJECT_LABEL, VAULT_LABEL
 from .room import EmptyState, SectionHeader, title_row
 from .storage import ANY, Storage
@@ -33,6 +37,7 @@ _ALL = "__all__"
 _NONE = "__none__"
 _TASK_ROLE = Qt.ItemDataRole.UserRole
 COLUMNS = ("Hecha", "Tarea", "Responsable", "Fecha", "Reunión")
+DECISION_COLUMNS = ("Decisión", "Fecha", "Reunión")
 OVERDUE_COLOR = "#F87171"  # the app's danger color
 _WEEKDAYS = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 
@@ -112,10 +117,22 @@ class TasksPage(QWidget):
         layout.setSpacing(12)
         page_layout.addWidget(card, 1)
 
-        title, _label = title_row("Tareas de las minutas", "list")
+        title, _label = title_row("Tareas y decisiones de las minutas", "list")
         self.summary = QLabel()
         self.summary.setObjectName("sectionMeta")
         title.addWidget(self.summary)
+        self.tasks_button = QPushButton("Tareas")
+        self.decisions_button = QPushButton("Decisiones")
+        self._views = QButtonGroup(self)
+        for button in (self.tasks_button, self.decisions_button):
+            button.setCheckable(True)
+            button.setObjectName("ghostButton")
+            self._views.addButton(button)
+            title.addWidget(button)
+        self.tasks_button.setChecked(True)
+        self.export_button = QPushButton("Exportar…")
+        self.export_button.setToolTip("Guarda las tareas y decisiones de este filtro en un archivo para Excel (CSV)")
+        title.addWidget(self.export_button)
         layout.addLayout(title)
 
         filters = QHBoxLayout()
@@ -159,10 +176,28 @@ class TasksPage(QWidget):
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.table.setToolTip("Marca una tarea como hecha; doble clic abre la minuta de su reunión")
         self.empty_state = EmptyState("empty_projects.png", art_height=90)
+        self.decisions_table = QTableWidget(0, len(DECISION_COLUMNS))
+        self.decisions_table.setObjectName("tasksTable")
+        self.decisions_table.setHorizontalHeaderLabels(DECISION_COLUMNS)
+        self.decisions_table.verticalHeader().hide()
+        self.decisions_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.decisions_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.decisions_table.setWordWrap(True)
+        self.decisions_table.setFrameShape(QFrame.Shape.NoFrame)
+        decisions_header = self.decisions_table.horizontalHeader()
+        decisions_header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for column in (1, 2):
+            decisions_header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
+        self.decisions_table.setToolTip("Doble clic abre la minuta de su reunión")
         self.stack = QStackedWidget()
         self.stack.addWidget(self.table)
         self.stack.addWidget(self.empty_state)
+        self.stack.addWidget(self.decisions_table)
         layout.addWidget(self.stack, 1)
+        self._decisions: list[MeetingDecision] = []
+        # Replaced in tests: the save dialog is modal. Receives the suggested file name.
+        self.choose_export_path = lambda suggested: QFileDialog.getSaveFileName(
+            self, "Exportar tareas y decisiones", suggested, "CSV para Excel (*.csv)")[0]
 
         self.organization_combo.currentIndexChanged.connect(lambda _index: self._organization_changed())
         self.project_combo.currentIndexChanged.connect(lambda _index: self.refresh())
@@ -172,6 +207,9 @@ class TasksPage(QWidget):
         self.people_button.clicked.connect(self.open_people)
         self.table.itemChanged.connect(self._item_changed)
         self.table.itemActivated.connect(self._activated)
+        self.decisions_table.itemActivated.connect(self._activated)
+        self._views.buttonClicked.connect(lambda _button: self.refresh())
+        self.export_button.clicked.connect(self.export_section)
         self.reload_filters()
 
     def reload_filters(self) -> None:
@@ -218,7 +256,18 @@ class TasksPage(QWidget):
             summary += " · " + _count(overdue, "vencida", "vencidas")
         if done:
             summary += " · " + _count(done, "hecha", "hechas")
+        self._decisions = list_decisions(self.store, organization_id=organization, project_id=project)
+        if self._decisions:
+            summary += " · " + _count(len(self._decisions), "decisión", "decisiones")
         self.summary.setText(summary)
+        self.export_button.setEnabled(bool(tasks or self._decisions))
+        showing_decisions = self.decisions_button.isChecked()
+        for control in (self.owner_combo, self.hide_done, self.copy_button, self.people_button):
+            control.setEnabled(not showing_decisions and (control is not self.copy_button
+                                                          or any(not task.done for task in tasks)))
+        if showing_decisions:
+            self._show_decisions(today)
+            return
         shown = [task for task in tasks if not (task.done and self.hide_done.isChecked())]
         self.table.blockSignals(True)
         self.table.setRowCount(0)
@@ -247,6 +296,52 @@ class TasksPage(QWidget):
                 "No hay tareas aquí todavía. Aparecen cuando una minuta incluye la tabla de Tareas."
             )
             self.stack.setCurrentWidget(self.empty_state)
+
+    def _show_decisions(self, today: date) -> None:
+        self.decisions_table.setRowCount(0)
+        for decision in self._decisions:
+            row = self.decisions_table.rowCount()
+            self.decisions_table.insertRow(row)
+            for column, text in enumerate((decision.text, _short_day(decision.day, today), decision.title)):
+                item = QTableWidgetItem(text)
+                item.setData(_TASK_ROLE, (decision.meeting_id, ""))
+                self.decisions_table.setItem(row, column, item)
+        if self._decisions:
+            self.stack.setCurrentWidget(self.decisions_table)
+        else:
+            self.empty_state.setText("No hay decisiones aquí todavía. Aparecen cuando una minuta tiene su sección "
+                                     "de Decisiones.")
+            self.stack.setCurrentWidget(self.empty_state)
+
+    def _places(self) -> dict[str, str]:
+        """Each meeting's "Organización › Proyecto", for the export."""
+        organizations = {row["id"]: row["name"] for row in self.store.list_organizations()}
+        projects = {row["id"]: row["name"] for organization in organizations
+                    for row in self.store.list_projects(organization)}
+        places = {}
+        for meeting in self.store.list_meetings():
+            names = [organizations.get(meeting["organization_id"]) or VAULT_LABEL]
+            if meeting["project_id"] in projects:
+                names.append(projects[meeting["project_id"]])
+            places[meeting["id"]] = " › ".join(names)
+        return places
+
+    def export_section(self) -> None:
+        """Save the tasks (done ones too) and decisions of the current filters as CSV for Excel."""
+        today = self.today()
+        place = " - ".join(combo.currentText() for combo in (self.organization_combo, self.project_combo)
+                           if combo.isEnabled() and combo.currentData() != _ALL) or "Todo"
+        path = self.choose_export_path(f"Tareas y decisiones - {place} - {today:%Y-%m-%d}.csv")
+        if not path:
+            return
+        text = section_csv(self._tasks, self._decisions, today, self._places())
+        try:
+            Path(path).write_text(text, encoding="utf-8-sig", newline="")
+        except OSError as exc:
+            self.copied.emit(f"No se pudo exportar: {exc}")
+            return
+        self.copied.emit(f"Se exportaron {_count(len(self._tasks), 'tarea', 'tareas')} y "
+                         f"{_count(len(self._decisions), 'decisión', 'decisiones')} a {Path(path).name}.")
 
     def _reload_owners(self, tasks: list[MeetingTask]) -> str:
         """List the owners of these tasks, keeping the chosen one when it is still there; returns its key."""

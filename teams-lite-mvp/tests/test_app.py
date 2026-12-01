@@ -3763,6 +3763,49 @@ class TasksSectionUiTests(_DataDirUiCase):
         finally:
             window.close()
 
+    def test_decisions_live_next_to_the_tasks_and_the_section_exports(self):
+        storage = Storage(self.data)
+        zenith = storage.create_organization('Zenith')
+        crm = storage.create_project(zenith, 'CRM')
+        meeting = self._meeting(storage, 'Daily CRM', '| Migrar el CRM | Luis | viernes |\n'
+                                '| Enviar el acta | Ana | Realizado |\n', organization_id=zenith, project_id=crm)
+        with (self.data / meeting / 'minutes.md').open('a', encoding='utf-8') as minutes:
+            minutes.write('\n## Decisiones\n- Usar **Azure**\n- Publicar en App Service\n')
+        window = self._tasks_window(date(2026, 12, 1))
+        try:
+            window.side_nav.setCurrentRow(2)
+            page = window.tasks_page
+            page.organization_combo.setCurrentIndex(page.organization_combo.findText('Zenith'))
+            page.project_combo.setCurrentIndex(page.project_combo.findText('CRM'))
+            self.assertEqual('1 pendiente · 1 hecha · 2 decisiones', page.summary.text())
+
+            page.decisions_button.click()
+            self.assertIs(page.stack.currentWidget(), page.decisions_table)
+            self.assertEqual([('Usar Azure', 'mar 01/12', 'Daily CRM'), ('Publicar en App Service', 'mar 01/12', 'Daily CRM')],
+                             [tuple(page.decisions_table.item(row, column).text() for column in range(3))
+                              for row in range(page.decisions_table.rowCount())])
+            self.assertFalse(page.owner_combo.isEnabled())  # decisions have no owner
+            page.decisions_table.itemActivated.emit(page.decisions_table.item(0, 0))
+            self.assertEqual(meeting, window._selected_meeting_id())  # opens the meeting's minutes
+            window.side_nav.setCurrentRow(2)
+
+            target = self.out / 'seccion.csv'
+            page.choose_export_path = lambda suggested: str(target)
+            page.export_button.click()
+            text = target.read_bytes().decode('utf-8')
+            self.assertTrue(text.startswith('﻿'))  # the BOM tells Excel it is UTF-8
+            lines = text.lstrip('﻿').splitlines()
+            self.assertEqual(5, len(lines))  # header, 2 tasks (done ones too), 2 decisions
+            self.assertTrue(lines[3].startswith('Decisión;Usar Azure;'))
+            self.assertIn('Zenith › CRM', lines[1])
+            self.assertEqual(f'Se exportaron 2 tareas y 2 decisiones a {target.name}.', window.status_label.text())
+
+            page.tasks_button.click()
+            self.assertIs(page.stack.currentWidget(), page.table)
+            self.assertTrue(page.owner_combo.isEnabled())
+        finally:
+            window.close()
+
     def test_people_gather_spellings_under_one_name(self):
         import json
         from teams_lite.people import load_people
