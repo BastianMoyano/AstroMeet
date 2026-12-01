@@ -37,6 +37,8 @@ WizardStyle=modern
 WizardSizePercent=120
 UninstallDisplayIcon={app}\TeamsLite.exe
 UninstallDisplayName=AstroMeet
+; An update started from the app reopens AstroMeet itself (/RELAUNCH=1); Restart Manager must not open a second one.
+RestartApplications=no
 ; The Parakeet model (~2.4 GB) and Tesseract OCR are downloaded during installation.
 ExtraDiskSpaceRequired=2700000000
 
@@ -60,6 +62,8 @@ Name: "{autodesktop}\AstroMeet"; Filename: "{app}\TeamsLite.exe"; Tasks: desktop
 
 [Run]
 Filename: "{app}\TeamsLite.exe"; Description: "Abrir AstroMeet"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
+; "Reiniciar y actualizar" in the app runs this installer with /VERYSILENT /RELAUNCH=1: open AstroMeet again.
+Filename: "{app}\TeamsLite.exe"; WorkingDir: "{app}"; Flags: nowait; Check: RelaunchRequested
 
 [UninstallDelete]
 Type: files; Name: "{app}\config.json"
@@ -409,6 +413,12 @@ begin
   finally
     DownloadPage.Hide;
   end;
+end;
+
+function RelaunchRequested: Boolean;
+begin
+  // Only a silent update started from the app asks for it; an interactive install offers its own checkbox.
+  Result := WizardSilent and (ExpandConstant('{param:RELAUNCH|0}') = '1');
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;

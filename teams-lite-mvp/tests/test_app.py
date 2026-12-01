@@ -13,7 +13,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6.QtCore import QEvent, Qt, QUrl
 from PySide6.QtGui import QImage
-from PySide6.QtWidgets import QApplication, QBoxLayout
+from PySide6.QtWidgets import QApplication, QBoxLayout, QTextBrowser
 
 from teams_lite.app import APP_STYLESHEET, COLORS, _MEETING_ROLE, MainWindow
 from teams_lite.config import AppConfig
@@ -1801,6 +1801,140 @@ class UpdateBannerUiTests(unittest.TestCase):
                 self.assertEqual('https://example/setup.exe', open_url.call_args.args[0].toString())
                 window.update_dismiss_button.click()
                 self.assertTrue(window.update_banner.isHidden())
+            finally:
+                window.close()
+
+    VERIFIED = UpdateInfo('0.2.0', 'https://example/page', 'https://example/setup.exe',
+                          __import__('hashlib').sha256(b'x').hexdigest(),  # what the fake download writes
+                          '## Novedades\n- Repaso antes de la reunión')
+
+    def _window(self, d):
+        window = MainWindow(AppConfig(data_dir=d, auto_transcribe=False))
+        window.timer.stop()
+        return window
+
+    def _wait(self, condition):
+        deadline = time.monotonic() + 3
+        while not condition() and time.monotonic() < deadline:
+            self.application.processEvents()
+            time.sleep(0.01)
+        self.assertTrue(condition())
+
+    def _downloaded(self, d):
+        def fake_download(info, folder, *, progress):
+            progress(50, 100)
+            path = Path(folder) / 'TeamsLite-Setup-0.2.0.exe'
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'x')
+            (Path(folder) / 'novedades-0.2.0.md').write_text(info.notes, encoding='utf-8')
+            return path
+        return fake_download
+
+    def test_a_verified_update_downloads_in_the_background_and_restarts_into_it(self):
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch('teams_lite.app.download_update', side_effect=self._downloaded(d)) as download, \
+                mock.patch('teams_lite.app.start_installer') as start:
+            window = self._window(d)
+            try:
+                window.show_update(self.VERIFIED)
+                self.assertIn('Descargando', window.update_text.text())
+                self.assertTrue(window.update_button.isHidden())  # nothing to click while it downloads
+                self._wait(lambda: not window.update_button.isHidden())
+                self.assertEqual((Path(d) / '.updates').resolve(), Path(download.call_args.args[1]).resolve())
+                self.assertEqual('Reiniciar y actualizar', window.update_button.text())
+                self.assertIn('se instala sola al cerrar', window.update_text.text())
+
+                window.update_notes_button.click()
+                self.assertIn('Repaso antes de la reunión', window._notes_dialog.findChild(QTextBrowser).toPlainText())
+                window._notes_dialog.close()
+
+                window.recorder = mock.Mock()
+                window.update_button.click()
+                start.assert_not_called()  # never while recording
+                self.assertIn('Detén la grabación', window.status_label.text())
+                window.recorder = None
+                window._busy = True
+                window.update_button.click()
+                start.assert_not_called()  # nor while a transcription runs
+                self.assertIn('termine la transcripción', window.status_label.text())
+                window._busy = False
+
+                window.update_button.click()
+                command = start.call_args.args[0]
+                self.assertEqual((Path(d) / '.updates' / 'TeamsLite-Setup-0.2.0.exe').resolve(), Path(command[0]).resolve())
+                self.assertIn('/VERYSILENT', command)
+                self.assertIn('/RELAUNCH=1', command)
+                self.assertFalse(window.isVisible())
+                start.assert_called_once()  # closing after it does not start a second install
+            finally:
+                window.close()
+            self.assertTrue((Path(d) / '.updates' / 'installing.json').is_file())
+
+    def test_closing_installs_a_ready_update_without_reopening(self):
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch('teams_lite.app.download_update', side_effect=self._downloaded(d)), \
+                mock.patch('teams_lite.app.start_installer') as start:
+            window = self._window(d)
+            window.show_update(self.VERIFIED)
+            self._wait(lambda: not window.update_button.isHidden())
+            window.close()
+            command = start.call_args.args[0]
+            self.assertIn('/VERYSILENT', command)
+            self.assertNotIn('/RELAUNCH=1', command)
+
+    def test_an_installer_changed_after_its_download_is_never_run(self):
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch('teams_lite.app.download_update', side_effect=self._downloaded(d)), \
+                mock.patch('teams_lite.app.start_installer') as start:
+            window = self._window(d)
+            try:
+                window.show_update(self.VERIFIED)
+                self._wait(lambda: not window.update_button.isHidden())
+                (Path(d) / '.updates' / 'TeamsLite-Setup-0.2.0.exe').write_bytes(b'swapped')
+                window.update_button.click()
+                start.assert_not_called()
+                self.assertIn('cambió', window.status_label.text())
+            finally:
+                window.close()
+            start.assert_not_called()  # closing does not run it either
+
+    def test_a_failed_download_falls_back_to_the_browser(self):
+        from teams_lite.updates import UpdateError
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch('teams_lite.app.download_update', side_effect=UpdateError('El instalador no coincide.')), \
+                mock.patch('teams_lite.app.start_installer') as start:
+            window = self._window(d)
+            try:
+                window.show_update(self.VERIFIED)
+                self._wait(lambda: not window.update_button.isHidden())
+                self.assertIn('El instalador no coincide.', window.update_text.text())
+                self.assertEqual('Descargar actualización', window.update_button.text())
+                with mock.patch('teams_lite.app.QDesktopServices.openUrl') as open_url:
+                    window.update_button.click()
+                self.assertEqual('https://example/setup.exe', open_url.call_args.args[0].toString())
+            finally:
+                window.close()
+            start.assert_not_called()
+
+    def test_the_first_launch_of_the_new_version_shows_whats_new_once(self):
+        from teams_lite import __version__
+        from teams_lite.updates import mark_installing
+        with tempfile.TemporaryDirectory() as d:
+            updates = Path(d) / '.updates'
+            updates.mkdir()
+            (updates / f'novedades-{__version__}.md').write_text('## Novedades\n- Tareas por responsable',
+                                                                 encoding='utf-8')
+            mark_installing(updates, __version__)
+            window = self._window(d)
+            try:
+                window.show_whats_new_if_updated()
+                dialog = window._notes_dialog
+                self.assertEqual(f'Novedades de AstroMeet {__version__}', dialog.windowTitle())
+                self.assertIn('Tareas por responsable', dialog.findChild(QTextBrowser).toPlainText())
+                dialog.close()
+                window._notes_dialog = None
+                window.show_whats_new_if_updated()
+                self.assertIsNone(window._notes_dialog)
             finally:
                 window.close()
 

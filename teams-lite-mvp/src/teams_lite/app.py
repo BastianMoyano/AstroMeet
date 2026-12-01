@@ -92,7 +92,16 @@ from .storage import Storage
 from .tasks import meeting_day, meeting_recap, overdue_tasks
 from .tasks_ui import TasksPage
 from .transcription import AudioSource, CapabilityError, export_transcript, transcribe_recordings
-from .updates import UpdateInfo, check_for_update
+from .updates import (
+    UpdateInfo,
+    check_for_update,
+    download_update,
+    installer_command,
+    installer_matches,
+    mark_installing,
+    start_installer,
+    take_whats_new,
+)
 from .visual_speakers import append_observation, apply_visual_speakers, load_observations
 from .wevisone import VisualModelUnavailable, WeVisOneDetector, visual_model_problem
 from .window_capture import FrameSampler, TeamsWindowUnavailable, capture_teams_frame, teams_meeting_title
@@ -979,6 +988,9 @@ class AppSignals(QObject):
     transcription_progress = Signal(str, float)
     transcription_finished = Signal(str)
     update_available = Signal(object)
+    update_progress = Signal(int)  # percent downloaded
+    update_ready = Signal(object)  # the verified installer's path
+    update_failed = Signal(str)
     library_task_done = Signal(str)
 
 
@@ -1101,6 +1113,9 @@ class MainWindow(QMainWindow):
         self._hotkey_retry_timer.timeout.connect(self._acquire_moment_hotkey)
         self._transcription_progress: dict[str, float] = {}
         self._update: UpdateInfo | None = None
+        self._update_installer: Path | None = None  # downloaded and verified, waiting to be installed
+        self._update_started = False  # the installer is running: never start it twice
+        self._notes_dialog: QDialog | None = None
         self.signals = AppSignals()
         self.signals.status.connect(self._set_status)
         self.signals.recording_stopped.connect(self._after_stop)
@@ -1114,6 +1129,9 @@ class MainWindow(QMainWindow):
         self.signals.transcription_progress.connect(self._on_transcription_progress)
         self.signals.transcription_finished.connect(self._on_transcription_finished)
         self.signals.update_available.connect(self.show_update)
+        self.signals.update_progress.connect(self._update_progress)
+        self.signals.update_ready.connect(self._update_downloaded)
+        self.signals.update_failed.connect(self._update_download_failed)
         self.signals.library_task_done.connect(self._library_task_done)
         self.setWindowTitle(PRODUCT_NAME)
         self.setWindowIcon(QIcon(str(BRAND_ICON)))
@@ -1709,11 +1727,18 @@ class MainWindow(QMainWindow):
         self.update_button = QPushButton("Descargar actualización")
         self.update_button.setObjectName("primaryButton")
         set_button_icon(self.update_button, "download", "#0B0B0B", gap=6)
+        self.update_notes_button = QPushButton("Novedades")
+        self.update_notes_button.setObjectName("ghostButton")
+        self.update_notes_button.hide()
         self.update_dismiss_button = QPushButton("Ahora no")
         self.update_dismiss_button.setObjectName("ghostButton")
         banner_layout.addWidget(self.update_button)
+        banner_layout.addWidget(self.update_notes_button)
         banner_layout.addWidget(self.update_dismiss_button)
         self.update_button.clicked.connect(self._open_update)
+        self.update_notes_button.clicked.connect(
+            lambda: self._update is not None and self.show_notes(self._update.version, self._update.notes)
+        )
         self.update_dismiss_button.clicked.connect(self.update_banner.hide)
         self.update_banner.hide()
         return self.update_banner
@@ -1727,19 +1752,121 @@ class MainWindow(QMainWindow):
 
         threading.Thread(target=work, name="update-check", daemon=True).start()
 
+    def _updates_dir(self) -> Path:
+        return self.store.root / ".updates"
+
     def show_update(self, info: UpdateInfo) -> None:
+        """Offer the new version; with a published digest it downloads on its own, as Orca does."""
         self._update = info
+        self.update_notes_button.setVisible(bool(info.notes.strip()))
+        if not (info.installer_url and info.installer_sha256):
+            self._show_update_text(
+                f"Tienes la {__version__}. El instalador actualiza encima y conserva tus reuniones, "
+                "la configuración y el modelo.", "Descargar actualización")
+            return
+        self._show_update_text("Descargando en segundo plano…", None)
+
+        def work() -> None:
+            try:
+                path = download_update(
+                    info, self._updates_dir(),
+                    progress=lambda done, total: self.signals.update_progress.emit(
+                        int(done * 100 / total) if total else 0),
+                )
+            except Exception as exc:  # noqa: BLE001 - any failure falls back to the browser download
+                self.signals.update_failed.emit(str(exc))
+                return
+            self.signals.update_ready.emit(path)
+
+        threading.Thread(target=work, name="update-download", daemon=True).start()
+
+    def _show_update_text(self, detail: str, button: str | None) -> None:
+        version = self._update.version if self._update else ""
         self.update_text.setText(
-            f"<b style='color:#EAF2FC'>Hay una nueva versión de {PRODUCT_NAME}: {info.version}.</b> "
-            f"Tienes la {__version__}. El instalador actualiza encima y conserva tus reuniones, "
-            "la configuración y el modelo."
-        )
+            f"<b style='color:#EAF2FC'>Hay una nueva versión de {PRODUCT_NAME}: {version}.</b> {detail}")
+        self.update_button.setVisible(button is not None)
+        if button is not None:
+            self.update_button.setText(button)
         self.update_banner.show()
 
+    def _update_progress(self, percent: int) -> None:
+        if self._update_installer is None:
+            self._show_update_text(f"Descargando en segundo plano… {percent} %", None)
+
+    def _update_downloaded(self, path) -> None:
+        self._update_installer = Path(path)
+        self._show_update_text(
+            "Está lista y se instala sola al cerrar AstroMeet, sin ventanas; conserva tus reuniones, "
+            "la configuración y el modelo.", "Reiniciar y actualizar")
+
+    def _update_download_failed(self, message: str) -> None:
+        self._show_update_text(f"No se pudo descargar dentro de la app: {message}", "Descargar actualización")
+
     def _open_update(self) -> None:
-        if self._update is not None:
-            QDesktopServices.openUrl(QUrl(self._update.installer_url or self._update.page_url))
-            self._set_status(f"Descargando el instalador en el navegador. Cierra {PRODUCT_NAME} antes de ejecutarlo.")
+        if self._update is None:
+            return
+        if self._update_installer is not None:
+            self.restart_to_update()
+            return
+        QDesktopServices.openUrl(QUrl(self._update.installer_url or self._update.page_url))
+        self._set_status(f"Descargando el instalador en el navegador. Cierra {PRODUCT_NAME} antes de ejecutarlo.")
+
+    def restart_to_update(self) -> None:
+        """Close AstroMeet, install the downloaded version with no windows and open it again."""
+        if self.recorder is not None:
+            self._set_status("Detén la grabación antes de actualizar.", tone="warning")
+            return
+        if self._busy:
+            self._set_status("Espera a que termine la transcripción antes de actualizar.", tone="warning")
+            return
+        if self._install_update(relaunch=True):
+            self.close()
+
+    def _install_update(self, *, relaunch: bool) -> bool:
+        if self._update_installer is None or self._update is None or self._update_started:
+            return False
+        if not installer_matches(self._update_installer, self._update.installer_sha256):
+            # Changed on disk since it was verified: never run it; the next start downloads it again.
+            self._update_installer = None
+            self._set_status("El instalador descargado cambió; no se usará.", tone="error")
+            return False
+        folder = self._updates_dir()
+        try:
+            mark_installing(folder, self._update.version)
+            start_installer(installer_command(self._update_installer, folder / "install.log", relaunch=relaunch))
+        except Exception as exc:  # noqa: BLE001 - a failed start keeps AstroMeet open and says why
+            self._set_status(f"No se pudo iniciar la actualización: {exc}", tone="error")
+            return False
+        self._update_started = True
+        return True
+
+    def show_notes(self, version: str, notes: str) -> None:
+        """The release notes in a small window that does not block the app."""
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"Novedades de {PRODUCT_NAME} {version}")
+        dialog.resize(560, 480)
+        layout = QVBoxLayout(dialog)
+        browser = QTextBrowser()
+        browser.setOpenExternalLinks(True)
+        browser.setMarkdown(notes or "Esta versión no trae notas.")
+        layout.addWidget(browser, 1)
+        close = QPushButton("Entendido")
+        close.setObjectName("primaryButton")
+        close.clicked.connect(dialog.close)
+        layout.addWidget(close, 0, Qt.AlignmentFlag.AlignRight)
+        self._notes_dialog = dialog
+        dialog.show()
+
+    def show_whats_new_if_updated(self) -> None:
+        """After an update installed from the app, show its notes once."""
+        try:
+            whats_new = take_whats_new(self._updates_dir(), __version__)
+        except OSError:
+            return
+        if whats_new is not None:
+            version, notes = whats_new
+            self._set_status(f"{PRODUCT_NAME} se actualizó a la {version}.", tone="success")
+            self.show_notes(version, notes)
 
     def _build_notice(self) -> QFrame:
         notice_card = QFrame()
@@ -3179,6 +3306,8 @@ class MainWindow(QMainWindow):
             return
         self._release_moment_hotkey()
         self.mascot.close()
+        # A downloaded update installs on the way out, with no windows, as Orca does.
+        self._install_update(relaunch=False)
         event.accept()
 
 
@@ -3202,6 +3331,7 @@ def main(argv: list[str] | None = None) -> int:
     application.setFont(QFont("Segoe UI", 10))
     window = MainWindow(config)
     window.show()
+    window.show_whats_new_if_updated()
     window.check_for_updates_async()
     return application.exec()
 
