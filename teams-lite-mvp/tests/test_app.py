@@ -3029,6 +3029,78 @@ class CallPromptUiTests(_DataDirUiCase):
             window.close()
 
 
+class CallEndPromptUiTests(_DataDirUiCase):
+    TEAMS_IN_CALL = [('MSTeams_8wekyb3d8bbwe', 100, 0)]
+    TEAMS_HUNG_UP = [('MSTeams_8wekyb3d8bbwe', 100, 200)]
+
+    def _recording_window(self):
+        from teams_lite.call_detection import CallEndWatcher
+        window = self._window()
+        window._call_timer.stop()
+        window._call_end_watcher = CallEndWatcher(confirm_seconds=0)
+        window.recorder = mock.Mock()  # recording, without opening real audio devices
+        window.mascot.set_recording(True)
+        window.stop_recording = mock.Mock()
+        self.users = mock.patch('teams_lite.app.microphone_users', return_value=self.TEAMS_IN_CALL).start()
+        self.addCleanup(mock.patch.stopall)
+        return window
+
+    def _hang_up(self, window):
+        window._check_for_call()  # in the call
+        self.users.return_value = self.TEAMS_HUNG_UP
+        window._check_for_call()  # Teams let go of the microphone
+
+    def test_astro_offers_to_stop_once_when_the_call_ends(self):
+        window = self._recording_window()
+        try:
+            self._hang_up(window)
+            self.assertEqual('Parece que terminó la llamada de Teams. ¿Termino la grabación?',
+                             window.mascot.bubble.text())
+            self.assertTrue(window.mascot.actions_open())
+            self.assertEqual('Detener', window.mascot.record_button.text())
+
+            window.mascot.bubble.hide()
+            window._check_for_call()
+            self.assertTrue(window.mascot.bubble.isHidden())  # asked once
+
+            window.mascot.record_button.click()
+            window.stop_recording.assert_called_once_with()
+        finally:
+            window.recorder = None
+            window.close()
+
+    def test_with_astro_hidden_a_window_offers_to_stop(self):
+        window = self._recording_window()
+        try:
+            window.mascot_page.show_checkbox.setChecked(False)
+            self._hang_up(window)
+            prompt = window._call_prompt
+            self.assertTrue(prompt.isVisible())
+            self.assertEqual('Parece que terminó la llamada de Teams. ¿Termino la grabación?', prompt.text())
+            [stop] = [button for button in prompt.buttons() if button.text() == 'Terminar']
+            stop.click()
+            window.stop_recording.assert_called_once_with()
+        finally:
+            window._call_prompt.close()
+            window.recorder = None
+            window.close()
+
+    def test_turning_the_option_off_never_offers_to_stop(self):
+        window = self._recording_window()
+        try:
+            page = window.mascot_page
+            self.assertTrue(page.ask_on_call_end_checkbox.isChecked())
+            page.ask_on_call_end_checkbox.setChecked(False)
+            from teams_lite.mascot import load_mascot_settings
+            self.assertFalse(load_mascot_settings(self.data).ask_on_call_end)
+            self._hang_up(window)
+            self.assertNotIn('¿Termino la grabación?', window.mascot.bubble.text())
+            self.assertIsNone(window._call_prompt)
+        finally:
+            window.recorder = None
+            window.close()
+
+
 class LibrarySearchUiTests(_DataDirUiCase):
     def _meeting(self, storage, title, turns=(), minutes=None, **placement):
         from teams_lite.transcription import TranscriptSegment, export_transcript
