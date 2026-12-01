@@ -12,9 +12,11 @@ Branch: `feat/in-app-updates` (from main 280bec5, v0.10.0). Delivery: ask-on-ris
   - Decision: release notes are written in Spanish from now on, since the app shows them.
 
 ## Tasks
-- T1 S1, S2 inline — download, verify, silent install, relaunch, notes — pending
-- T2 — independent verification (high risk) — pending
+- T1 S1, S2 inline — download, verify, silent install, relaunch, notes — done, suite 372 OK — f7b1295; fix fedc9cb (381 OK)
+- T2 — independent verification (high risk) — done: S1 PASS by code (end-to-end silent install unverified), S2 blocker B1 fixed in fedc9cb and rechecked FIXED
 
 ## Log
 - L1 (2026-12-01, user): "crea los pr, lo otro en atro meet cuando me dice que tengo actualizacion nueva que haga lo mismo que orca que se descargue desde la app y se instale en segundo plano como lo hace orca, tambien que diga que cosas nuevas se esta actualizando o seccione nueva"
 - L2: today the banner only opens the installer URL in the browser (app.py `_open_update`). The installer's [Run] entry is `postinstall skipifsilent`, so a /VERYSILENT install never reopens the app; a RELAUNCH parameter is needed. PRs #24-#26 were created first, as asked.
+- L3: verifier: nothing but a SHA-256-matching installer from this repo can run; Inno flags checked against the docs (NextButtonClick runs in silent installs, /MERGETASKS=!tesseract, {param:RELAUNCH}). Blocker B1: a locked installer during cleanup made take_whats_new raise after dropping the marker, so the notes were never shown.
+- L4: one correction batch (fedc9cb): notes read before cleanup, deletes ignore OSError; marker kept 15 min when another version runs (reopened by hand during the silent install); restart blocked while transcribing; installer re-hashed right before running. Verifier probes added as tests. Recheck: B1 FIXED. Pending: a real silent upgrade, first possible from 0.11.0 to 0.12.0.
