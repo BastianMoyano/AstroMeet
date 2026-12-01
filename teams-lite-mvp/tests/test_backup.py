@@ -6,6 +6,7 @@ import time
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 from teams_lite.backup import (
     BackupError,
@@ -91,6 +92,70 @@ class BackupTests(unittest.TestCase):
             restore_backup(self.target, self.data)
         with self.assertRaises(BackupError):
             restore_backup(Path(self._tmp.name) / "nothing", Path(self._tmp.name) / "empty")
+
+
+class BackupOwnershipTests(BackupTests):
+    def _meetings_in_backup(self):
+        with closing(sqlite3.connect(self.target / "meetings.sqlite3")) as db:
+            return db.execute("SELECT COUNT(*) FROM meetings").fetchone()[0]
+
+    def test_a_new_empty_install_never_replaces_a_backup_with_meetings(self):
+        run_backup(self.data, self.target, install_id="old-pc")
+        new_pc = Path(self._tmp.name) / "new-pc"
+        Storage(new_pc)
+        with self.assertRaises(BackupError):  # its first daily backup, before restoring
+            run_backup(new_pc, self.target, install_id="new-pc")
+        self.assertEqual(1, self._meetings_in_backup())
+        self.assertEqual(1, restore_backup(self.target, new_pc, install_id="new-pc"))
+        run_backup(new_pc, self.target, install_id="new-pc")  # the restore made this backup its own
+        self.assertEqual(1, self._meetings_in_backup())
+
+    def test_two_pcs_never_overwrite_each_other(self):
+        run_backup(self.data, self.target, install_id="laptop")
+        desktop = Path(self._tmp.name) / "desktop"
+        other = Storage(desktop)
+        other.finish_meeting(other.create_meeting("Otra"))
+        with self.assertRaises(BackupError):
+            run_backup(desktop, self.target, install_id="desktop")
+        self.assertEqual(1, self._meetings_in_backup())
+
+    def test_restore_keeps_this_pc_backup_settings(self):
+        save_backup_settings(self.data, BackupSettings(True, "C:/old/Respaldo", "2026-11-30T10:00:00+00:00", "old"))
+        run_backup(self.data, self.target)
+        self.assertFalse((self.target / "backup.json").exists())
+        new_pc = Path(self._tmp.name) / "new-pc"
+        Storage(new_pc)
+        mine = BackupSettings(True, str(self.target), None, "new")
+        save_backup_settings(new_pc, mine)
+        restore_backup(self.target, new_pc, install_id="new")
+        self.assertEqual(mine, load_backup_settings(new_pc, env={}))
+
+    def test_a_failed_restore_leaves_the_new_install_untouched_and_can_be_retried(self):
+        run_backup(self.data, self.target)
+        new_pc = Path(self._tmp.name) / "new-pc"
+        Storage(new_pc)
+        before = (new_pc / "meetings.sqlite3").read_bytes()
+        import teams_lite.backup as backup
+        real, calls = backup._copy, []
+
+        def flaky(source, target):
+            calls.append(target)
+            if len(calls) == 2:
+                raise OSError("disco lleno")
+            real(source, target)
+
+        with mock.patch.object(backup, "_copy", flaky), self.assertRaises(BackupError):
+            restore_backup(self.target, new_pc)
+        self.assertEqual(before, (new_pc / "meetings.sqlite3").read_bytes())
+        self.assertEqual([], [p.name for p in new_pc.rglob("*.part")])
+        self.assertEqual(1, restore_backup(self.target, new_pc))
+
+    def test_an_install_with_organizations_is_not_restored_over(self):
+        run_backup(self.data, self.target)
+        new_pc = Path(self._tmp.name) / "new-pc"
+        Storage(new_pc).create_organization("Cliente Nuevo")  # created before restoring
+        with self.assertRaises(BackupError):
+            restore_backup(self.target, new_pc)
 
 
 class BackupSettingsTests(unittest.TestCase):

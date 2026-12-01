@@ -3350,9 +3350,15 @@ class BackupCardUiTests(_DataDirUiCase):
             window.close()
 
     def test_the_daily_backup_runs_only_when_due(self):
-        from teams_lite.backup import BackupSettings, save_backup_settings
+        from teams_lite.backup import BackupSettings, load_backup_settings, save_backup_settings
         window = self._window()
         try:
+            self.assertTrue(load_backup_settings(self.data).install_id)  # this install is named on first open
+            with mock.patch.object(window.backup_card, 'run_now') as run_now:
+                window.backup_card.run_if_due()
+                run_now.assert_not_called()  # no meetings yet: a new PC is offered Restaurar instead
+            storage = Storage(self.data)
+            storage.finish_meeting(storage.create_meeting('Daily'))
             save_backup_settings(self.data, BackupSettings(True, str(self.out), None))
             window.backup_card.reload()
             with mock.patch.object(window.backup_card, 'run_now') as run_now:

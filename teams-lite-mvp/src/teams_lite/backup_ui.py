@@ -1,9 +1,11 @@
 """The Respaldo card in Organización: daily backup without audio, back up now, restore on a new PC."""
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 import threading
+import uuid
 
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import (
@@ -21,7 +23,6 @@ from PySide6.QtWidgets import (
 from .backup import (
     DATABASE,
     BackupError,
-    BackupSettings,
     backup_due,
     load_backup_settings,
     now_utc,
@@ -95,6 +96,9 @@ class BackupCard(QFrame):
 
     def reload(self) -> None:
         self.settings = load_backup_settings(self.store.root)
+        if self.settings.install_id is None:  # first run: name this install, so its backups are its own
+            save_backup_settings(self.store.root, replace(self.settings, install_id=uuid.uuid4().hex))
+            self.settings = load_backup_settings(self.store.root)
         self.enabled_checkbox.blockSignals(True)
         self.enabled_checkbox.setChecked(self.settings.enabled)
         self.enabled_checkbox.blockSignals(False)
@@ -116,9 +120,7 @@ class BackupCard(QFrame):
         return f"Último respaldo: {when:%d/%m %H:%M}"
 
     def _save(self, **changes) -> None:
-        values = {"enabled": self.settings.enabled, "folder": self.settings.folder, "last_utc": self.settings.last_utc}
-        values.update(changes)
-        save_backup_settings(self.store.root, BackupSettings(**values))
+        save_backup_settings(self.store.root, replace(self.settings, **changes))
         self.reload()
 
     def _enabled_changed(self, enabled: bool) -> None:
@@ -132,6 +134,8 @@ class BackupCard(QFrame):
     def run_if_due(self) -> None:
         """Called on start and every hour: backs up once per day."""
         self.reload()
+        if not self.store.list_meetings():
+            return  # nothing to back up yet; a new PC offers Restaurar instead
         if not self._running and backup_due(self.settings, datetime.now(timezone.utc)):
             self.run_now()
 
@@ -141,11 +145,11 @@ class BackupCard(QFrame):
         self._running = True
         self.now_button.setEnabled(False)
         self.status_label.setText("Respaldando…")
-        root, folder = self.store.root, Path(self.settings.folder)
+        root, folder, install_id = self.store.root, Path(self.settings.folder), self.settings.install_id
 
         def work() -> None:
             try:
-                result = run_backup(root, folder)
+                result = run_backup(root, folder, install_id=install_id)
             except BackupError as exc:
                 self._signals.finished.emit(False, str(exc))
                 return
@@ -175,7 +179,7 @@ class BackupCard(QFrame):
         if not self.settings.folder or not self.confirm():
             return
         try:
-            count = restore_backup(self.settings.folder, self.store.root)
+            count = restore_backup(self.settings.folder, self.store.root, install_id=self.settings.install_id)
         except BackupError as exc:
             self.status.emit(str(exc), "error")
             return
