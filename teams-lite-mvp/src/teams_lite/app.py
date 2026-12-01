@@ -89,7 +89,7 @@ from .moments import capture_moment, format_offset, load_moments, moments_for_mi
 from .ocr import load_participants, merge_participants, read_teams_names
 from .sharing import PackageError, export_meeting, import_meeting, read_package, suggest_placement
 from .storage import Storage
-from .tasks import meeting_day, overdue_tasks
+from .tasks import meeting_day, meeting_recap, overdue_tasks
 from .tasks_ui import TasksPage
 from .transcription import AudioSource, CapabilityError, export_transcript, transcribe_recordings
 from .updates import UpdateInfo, check_for_update
@@ -1130,6 +1130,7 @@ class MainWindow(QMainWindow):
         self._call_watcher = CallWatcher()
         self._call_end_watcher = CallEndWatcher()
         self._placeholder_title: tuple[str, str] | None = None  # (meeting, title) waiting for the Teams subject
+        self._recapped = False  # the current call already had its recap of the previous meeting
         self._call_prompt: QMessageBox | None = None
         self._call_timer = QTimer(self)
         self._call_timer.timeout.connect(self._check_for_call)
@@ -1159,7 +1160,7 @@ class MainWindow(QMainWindow):
         """Ask once whether to record when a call starts, and whether to stop when the recorded call ends."""
         self._name_from_teams()
         settings = self.mascot_page.settings()
-        if not (settings.ask_on_call or settings.ask_on_call_end):
+        if not (settings.ask_on_call or settings.ask_on_call_end or settings.recap_on_call):
             return
         try:
             active = active_call_apps(microphone_users())
@@ -1169,12 +1170,35 @@ class MainWindow(QMainWindow):
         now, recording = time.monotonic(), self.recorder is not None
         started = self._call_watcher.update(active, now, recording=recording)
         ended = self._call_end_watcher.update(active, now, recording=recording)
+        if not active:
+            self._recapped = False  # the call ended: the next one gets its own recap
+        recap = None
+        # The recap waits for "¿Quieres grabar?" when that question is coming, to share its bubble.
+        if (settings.recap_on_call and active and not self._recapped
+                and (started is not None or recording or not settings.ask_on_call or self._call_watcher.asked)):
+            recap = self._call_recap(recording)
         if started is not None and settings.ask_on_call:
-            self._ask_about_call(call_prompt(started), "Grabar", "Ahora no", self.quick_start_recording,
-                                 when_recording=False)
+            message = f"{recap} {call_prompt(started)}" if recap else call_prompt(started)
+            self._ask_about_call(message, "Grabar", "Ahora no", self.quick_start_recording, when_recording=False)
         elif ended is not None and settings.ask_on_call_end:
             self._ask_about_call(call_end_prompt(ended), "Terminar", "Seguir grabando", self.stop_recording,
                                  when_recording=True)
+        elif recap:
+            self._set_status(recap)
+            if settings.enabled:
+                self._astro_safely(self.mascot.say, recap)
+
+    def _call_recap(self, recording: bool) -> str | None:
+        """What the last meeting with this Teams meeting's title left pending; None until the title is known."""
+        subject = teams_meeting_title(self.config.teams_window_title)
+        if not subject:
+            return None
+        self._recapped = True  # once per call, even when there is nothing to say
+        try:
+            return meeting_recap(self.store, subject, date.today(), exclude=self.meeting_id if recording else None)
+        except Exception as exc:  # noqa: BLE001 - a recap must never break call detection
+            print(f"Meeting recap: {exc}", file=sys.stderr)
+            return None
 
     def _ask_about_call(self, message: str, accept: str, reject: str, action, *, when_recording: bool) -> None:
         """Astro asks with its actions unfolded (Grabar or Detener one click away); without Astro, a window asks."""
