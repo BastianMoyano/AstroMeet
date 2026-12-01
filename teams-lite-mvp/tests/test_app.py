@@ -26,6 +26,17 @@ from teams_lite.storage import Storage
 from teams_lite.updates import UpdateInfo
 from teams_lite.window_capture import TeamsWindowMinimized
 
+_TEAMS_TITLE = mock.patch('teams_lite.app.teams_meeting_title', return_value=None)
+
+
+def setUpModule():
+    # A Teams meeting open on the machine running the tests must never rename their recordings.
+    _TEAMS_TITLE.start()
+
+
+def tearDownModule():
+    _TEAMS_TITLE.stop()
+
 
 class AppTests(unittest.TestCase):
     @classmethod
@@ -328,6 +339,70 @@ class QuickStartTests(unittest.TestCase):
                 self.assertEqual(window.history_scope.text(), 'Zenith › CRM')  # recent list shows it
                 window.quick_start_recording()  # already recording: nothing new starts
                 self.assertEqual(len(storage.list_meetings()), 1)
+            finally:
+                self._close(window)
+
+    def test_a_recording_takes_its_name_from_the_teams_meeting_window(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch('teams_lite.app.Recorder', _FakeRecorder), \
+                mock.patch('teams_lite.app.teams_meeting_title', return_value='Daily Zenith') as title:
+            storage = Storage(d)
+            window = self._window(d)
+            try:
+                window.quick_start_recording()
+                self.assertEqual('Daily Zenith', storage.get_meeting(window.meeting_id)['title'])
+                title.assert_called_with('Microsoft Teams')  # the configured window title
+                self.assertIn('title_from_teams', [event['kind'] for event in storage.list_events(window.meeting_id)])
+            finally:
+                self._close(window)
+
+            window = self._window(d)
+            try:
+                window.start_recording()  # an empty title field: the app names it
+                self.assertEqual('Daily Zenith', storage.get_meeting(window.meeting_id)['title'])
+            finally:
+                self._close(window)
+
+    def test_a_title_you_wrote_is_never_replaced(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch('teams_lite.app.Recorder', _FakeRecorder), \
+                mock.patch('teams_lite.app.teams_meeting_title', return_value='Daily Zenith'):
+            storage = Storage(d)
+            window = self._window(d)
+            try:
+                window.title_input.setText('Comité de cambios')
+                window.start_recording()
+                window._check_for_call()
+                self.assertEqual('Comité de cambios', storage.get_meeting(window.meeting_id)['title'])
+            finally:
+                self._close(window)
+
+    def test_the_name_arrives_when_the_meeting_window_opens_after_recording_starts(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch('teams_lite.app.Recorder', _FakeRecorder), \
+                mock.patch('teams_lite.app.microphone_users', return_value=[]), \
+                mock.patch('teams_lite.app.teams_meeting_title', return_value=None) as title:
+            storage = Storage(d)
+            window = self._window(d)
+            try:
+                window._call_timer.stop()
+                window.quick_start_recording()  # still in the lobby: no meeting window yet
+                self.assertEqual('Reunión rápida', storage.get_meeting(window.meeting_id)['title'])
+                title.return_value = 'Kickoff CRM'
+                window._check_for_call()  # every few seconds while recording
+                self.assertEqual('Kickoff CRM', storage.get_meeting(window.meeting_id)['title'])
+                title.return_value = 'Otra reunión'
+                window._check_for_call()
+                self.assertEqual('Kickoff CRM', storage.get_meeting(window.meeting_id)['title'])  # named once
+            finally:
+                self._close(window)
+
+            window = self._window(d)
+            try:
+                window._call_timer.stop()
+                title.return_value = None
+                window.quick_start_recording()
+                storage.rename_meeting(window.meeting_id, 'Mi nombre')  # renamed by hand meanwhile
+                title.return_value = 'Kickoff CRM'
+                window._check_for_call()
+                self.assertEqual('Mi nombre', storage.get_meeting(window.meeting_id)['title'])
             finally:
                 self._close(window)
 

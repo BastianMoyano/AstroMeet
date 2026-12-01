@@ -15,6 +15,7 @@ from teams_lite.window_capture import (
     TeamsWindowMinimized,
     TeamsWindowUnavailable,
     capture_teams_frame,
+    meeting_title_from_windows,
     select_teams_window,
 )
 
@@ -200,6 +201,39 @@ def _record_failure(action, failures):
         action()
     except Exception as exc:
         failures.append(str(exc))
+
+
+class MeetingTitleTests(unittest.TestCase):
+    MAIN = TeamsWindow(1, "Chat | Nuevo Facturador - Portal | Microsoft Teams", (0, 0, 1200, 800))
+
+    def test_the_meeting_window_title_names_the_meeting(self):
+        meeting = TeamsWindow(2, "Daily Zenith | Microsoft Teams", (0, 0, 900, 600))
+        self.assertEqual("Daily Zenith", meeting_title_from_windows([self.MAIN, meeting]))
+
+    def test_the_main_window_and_other_apps_are_not_meetings(self):
+        others = [
+            self.MAIN,
+            TeamsWindow(3, "Microsoft Teams", (0, 0, 300, 100)),
+            TeamsWindow(4, "Sharing control bar | Microsoft Teams", (0, 0, 400, 60)),
+            TeamsWindow(5, "Barra de control de uso compartido | Microsoft Teams", (0, 0, 400, 60)),
+            TeamsWindow(6, "TeamsLite - Explorador de archivos", (0, 0, 900, 600)),
+            TeamsWindow(7, " | Microsoft Teams", (0, 0, 900, 600)),
+        ]
+        self.assertIsNone(meeting_title_from_windows(others))
+        self.assertIsNone(meeting_title_from_windows([]))
+
+    def test_a_visible_meeting_window_wins_over_a_minimized_one(self):
+        windows = [
+            TeamsWindow(8, "Reunión anterior | Microsoft Teams", (-32000, -32000, -31840, -31972), minimized=True),
+            TeamsWindow(9, "Kickoff CRM | Microsoft Teams", (0, 0, 900, 600)),
+        ]
+        self.assertEqual("Kickoff CRM", meeting_title_from_windows(windows))
+        self.assertEqual("Reunión anterior", meeting_title_from_windows(windows[:1]))  # the title is still there
+
+    def test_the_suffix_follows_the_configured_title(self):
+        windows = [TeamsWindow(10, "Daily | Teams (work)", (0, 0, 900, 600))]
+        self.assertEqual("Daily", meeting_title_from_windows(windows, suffix="Teams (work)"))
+        self.assertIsNone(meeting_title_from_windows(windows))
 
 
 if __name__ == "__main__":
