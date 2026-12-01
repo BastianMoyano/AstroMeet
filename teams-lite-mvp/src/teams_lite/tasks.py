@@ -53,6 +53,7 @@ class MeetingTask:
     due_estimated: bool  # the minutes gave no readable date: DEFAULT_BUSINESS_DAYS after the meeting
     completed_in_meeting: bool = False  # the minutes' Fecha says "Realizado": done unless reopened by hand
     owner_said: str = ""  # the owner as the minutes wrote it; `owner` is their person's name (people.json)
+    meeting_day: date | None = None  # the local day its meeting started
 
     def is_overdue(self, today: date) -> bool:
         return not self.done and self.due_date < today
@@ -244,7 +245,8 @@ def _meeting_tasks(store: Storage, meeting: dict, lookup: dict[str, str] | None 
         owner = lookup.get(person_key(task.owner), task.owner)
         tasks.append(MeetingTask(meeting["id"], str(meeting["title"]), task.text, owner, task.due,
                                  key, key in done or (completed and key not in reopened),
-                                 *due_date(task.due, day), completed_in_meeting=completed, owner_said=task.owner))
+                                 *due_date(task.due, day), completed_in_meeting=completed, owner_said=task.owner,
+                                 meeting_day=day))
     return tasks
 
 
