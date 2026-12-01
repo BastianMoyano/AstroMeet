@@ -128,7 +128,7 @@ While recording, "Marcar momento" (with an optional note) or the global hotkey *
 
 ### Performance notes
 
-- Transcription skips silence (`skip_silence=True`): only stretches with sound reach Parakeet. Each track is mostly silence while the other side talks; on short test meetings this saved 20–30 % of transcription time. Bursts shorter than 0.75 s are ignored because they made the model invent filler words.
+- Transcription skips silence (`skip_silence=True`): only stretches with sound reach Parakeet. Each track is mostly silence while the other side talks; on short test meetings this saved 20–30 % of transcription time. Bursts shorter than 0.75 s are ignored because they made the model invent filler words. Speech longer than one 20-second chunk is cut at its quietest moment in the second half of each chunk, so cuts fall on pauses instead of in the middle of a word.
 - Parakeet loads per transcription (~23 s, ~2.2 GB RAM) and is released afterwards, so the idle app stays around 110 MB.
 - Never declare a font fallback list in the stylesheet (`font-family: "Cascadia Mono", "Consolas"`): it made Qt load its whole font database, +230 MB of RAM and most of the startup time. `mono_font_family()` picks one installed family instead.
 - The recordings list is painted by a delegate instead of one widget per meeting. With 300 meetings, startup went from 7.0 s to 0.6 s together with the font fix below.
@@ -241,10 +241,11 @@ Filing is metadata only: a moved meeting keeps its folder under `data/`. Databas
 
 - **Listo para comenzar** while idle, **Grabando reunión** during a recording (with a timer), **Deteniendo** until the audio is stored, **Procesando grabación** with the transcription percentage, **¡Reunión guardada!** when the audio or the transcript is saved, **Captura realizada** (or the OCR result) after a capture, and a worried face with the error text when something fails. Short messages appear in a pixel-art bubble.
 - **Click Astro** to unfold its actions around it, without moving it: **Grabar** on the left starts recording at once, without asking for a title, organization or project, and becomes **Detener** while recording; **Capturar** on the right marks a moment with a screenshot, like Ctrl+Alt+M; **OCR** below reads the attendees. Capturar and OCR work while recording. The buttons fold back after an action or a few seconds.
+- **When a call starts**, Astro asks *Parece que estás en una llamada de Teams. ¿Quieres grabar?* and unfolds its actions, so **Grabar** is one click away; ignoring it for 30 seconds means no. It notices a call when a call app (Teams, Zoom, Webex, Slack, Discord, or Chrome, Edge, Firefox, Brave or Opera for web meetings such as Google Meet) has been using the microphone for about six seconds, read from the microphone usage Windows keeps (Settings › Privacy › Microphone), checked every three seconds. It asks once per call, never while recording, and not again in a call it already asked about or that you recorded; a short microphone use such as a device test never asks. With Astro hidden, a small window on top asks instead, with **Grabar** and **Ahora no**. Turn it off with *Preguntar si quiero grabar cuando empieza una llamada* in the Mascota section.
 - **Double-click Astro** to open AstroMeet. **Drag it** anywhere; it flies while moved and remembers where it was left. It never takes the keyboard from Teams. Closing AstroMeet closes it.
 - Astro only mirrors events: if drawing it ever fails, recording carries on untouched. Its timers stop while it is hidden or still.
 
-Astro's settings live in the **Mascota** section only. It sets what Astro records with (the meeting title, default *Reunión rápida*; the organization and project, none means the Cofre de reuniones) and how it looks: shown or hidden, sound on or off, animations on or off (off shows a still frame), size (×2 to ×5, always pixel-sharp), the character (its *¿Cómo funciona?* card previews the chosen character's pixel art, so Astro or Brasa can be seen before it floats over Teams), and a button to put it back in its starting corner. Changes apply at once and are stored in `data/mascot.json`. If the default organization is deleted, the default becomes the Cofre; if only the default project is gone, a quick recording stays in the organization without a project and the status says so.
+Astro's settings live in the **Mascota** section only. It sets what Astro records with (the meeting title, default *Reunión rápida*; the organization and project, none means the Cofre de reuniones) and how it looks: shown or hidden, sound on or off, animations on or off (off shows a still frame), whether to ask about recording when a call starts (on by default), size (×2 to ×5, always pixel-sharp), the character (its *¿Cómo funciona?* card previews the chosen character's pixel art, so Astro or Brasa can be seen before it floats over Teams), and a button to put it back in its starting corner. Changes apply at once and are stored in `data/mascot.json`. If the default organization is deleted, the default becomes the Cofre; if only the default project is gone, a quick recording stays in the organization without a project and the status says so.
 
 AstroMeet ships two characters, **Astro** (an astral dragon) and **Brasa** (an ember salamander-dragon), each with eight animated states; a code-drawn placeholder covers any missing state. Your own spritesheets in `data/mascots/<character>/` replace a shipped character or add a new one: see [docs/astro-sprites.md](docs/astro-sprites.md) for the folder layout (`data/mascots/<character>/`), the eight states, the PNG rules and ready-to-use prompts.
 
@@ -285,6 +286,7 @@ src/teams_lite/
   room.py           Astro's rooms: section headers, room backdrop, side-rail lantern, illustrated empty states
   chat.py           chat workspace and multi-turn Claude/Codex sessions
   chat_ui.py        chat panel shown in Grabar and Biblioteca
+  call_detection.py notices a call app using the microphone, to ask whether to record
   mascot.py         mascot defaults (data/mascot.json) and where a quick recording is filed
   mascot_ui.py      Astro on screen (sprite, bubble, menu) and the Mascota section with its preview
   astro.py          Astro's state machine, driven by real recording events
@@ -308,7 +310,7 @@ odd/tasks/           implementation logbook and acceptance specs
 - Native device channels are averaged to one mono archival track; this is intentionally not spatial audio.
 - Independent devices can drift. Timestamps are useful alignment hints, not sample-accurate synchronization.
 - Current transcript times are audio-chunk boundaries, not word-level timestamps.
-- Fixed 20-second ASR chunks can split speech at a boundary; VAD is a future improvement.
+- Silence detection is an energy gate, not a neural VAD: loud background noise counts as sound, and speech with no pause for 10–20 s is still cut where it is quietest, which may be mid-word.
 - Remote audio remains physically mixed. Visual attribution labels a 20-second ASR chunk only when one name has dominant overlapping evidence.
 - Construct only one `Storage` instance per data directory while recording; startup recovery is intentionally eager.
 - `Recorder.stop()` waits for device reads and segment finalization. A faulty driver may delay shutdown.

@@ -27,6 +27,7 @@ class MascotSettings:
     motion: bool = True  # animations; off shows a still frame of each state
     scale: int = 3
     character: str = DEFAULT_CHARACTER  # folder under data/mascots/
+    ask_on_call: bool = True  # ask whether to record when a call app starts using the microphone
 
 
 def load_mascot_settings(data_root: str | Path) -> MascotSettings:
@@ -50,7 +51,7 @@ def load_mascot_settings(data_root: str | Path) -> MascotSettings:
     if (isinstance(position, list) and len(position) == 2
             and all(isinstance(value, int) and not isinstance(value, bool) for value in position)):
         settings.position = (position[0], position[1])
-    for flag in ("sound", "motion"):
+    for flag in ("sound", "motion", "ask_on_call"):
         if isinstance(raw.get(flag), bool):
             setattr(settings, flag, raw[flag])
     if raw.get("scale") in SCALES and not isinstance(raw.get("scale"), bool):

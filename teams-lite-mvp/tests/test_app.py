@@ -3038,5 +3038,81 @@ class LibrarySearchUiTests(_DataDirUiCase):
             window.close()
 
 
+class CallPromptUiTests(_DataDirUiCase):
+    TEAMS_IN_CALL = [('MSTeams_8wekyb3d8bbwe', 100, 0)]
+
+    def _window_in_call(self, entries):
+        from teams_lite.call_detection import CallWatcher
+        window = self._window()
+        window._call_timer.stop()
+        window._call_watcher = CallWatcher(confirm_seconds=0)
+        patcher = mock.patch('teams_lite.app.microphone_users', return_value=entries)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return window
+
+    def test_astro_asks_whether_to_record_once_per_call_and_records_on_grabar(self):
+        window = self._window_in_call(self.TEAMS_IN_CALL)
+        try:
+            self.assertTrue(window._call_timer.interval() > 0)
+            window.quick_start_recording = mock.Mock()
+            window._check_for_call()
+            window._check_for_call()  # the microphone stayed in use: now it asks
+            self.assertEqual('Parece que estás en una llamada de Teams. ¿Quieres grabar?', window.mascot.bubble.text())
+            self.assertFalse(window.mascot.bubble.isHidden())
+            self.assertTrue(window.mascot.actions_open())
+            self.assertEqual('Grabar', window.mascot.record_button.text())
+
+            window.mascot.bubble.hide()
+            window._check_for_call()
+            self.assertTrue(window.mascot.bubble.isHidden())  # asked once for this call
+
+            window.mascot.record_button.click()
+            window.quick_start_recording.assert_called_once_with()
+        finally:
+            window.close()
+
+    def test_with_astro_hidden_a_window_asks_instead(self):
+        window = self._window_in_call(self.TEAMS_IN_CALL)
+        try:
+            window.mascot_page.show_checkbox.setChecked(False)
+            window.quick_start_recording = mock.Mock()
+            window._check_for_call()
+            window._check_for_call()
+            prompt = window._call_prompt
+            self.assertTrue(prompt.isVisible())
+            self.assertEqual('Parece que estás en una llamada de Teams. ¿Quieres grabar?', prompt.text())
+            [record] = [button for button in prompt.buttons() if button.text() == 'Grabar']
+            record.click()
+            window.quick_start_recording.assert_called_once_with()
+        finally:
+            window._call_prompt.close()
+            window.close()
+
+    def test_turning_the_option_off_or_using_other_apps_never_asks(self):
+        window = self._window_in_call([('C:#obs-studio#obs64.exe', 100, 0)])
+        try:
+            window._check_for_call()
+            window._check_for_call()
+            self.assertNotIn('¿Quieres grabar?', window.mascot.bubble.text())  # Astro may still greet
+            self.assertFalse(window.mascot.actions_open())
+            self.assertIsNone(window._call_prompt)
+        finally:
+            window.close()
+        window = self._window_in_call(self.TEAMS_IN_CALL)
+        try:
+            page = window.mascot_page
+            self.assertTrue(page.ask_on_call_checkbox.isChecked())
+            page.ask_on_call_checkbox.setChecked(False)
+            from teams_lite.mascot import load_mascot_settings
+            self.assertFalse(load_mascot_settings(self.data).ask_on_call)
+            window._check_for_call()
+            window._check_for_call()
+            self.assertNotIn('¿Quieres grabar?', window.mascot.bubble.text())
+            self.assertFalse(window.mascot.actions_open())
+        finally:
+            window.close()
+
+
 if __name__ == '__main__':
     unittest.main()

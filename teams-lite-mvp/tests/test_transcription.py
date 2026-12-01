@@ -113,6 +113,27 @@ class TranscriptionTests(unittest.TestCase):
             self.assertTrue(all(length <= 10 for length in lengths))
             self.assertGreaterEqual(sum(lengths), 25)
 
+    def test_skip_silence_splits_long_speech_at_a_pause_instead_of_mid_word(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wav = Path(tmp) / 'audio.wav'
+            # A 1 s breath is shorter than the merge gap, so 6.5 s + 8 s of speech form one 16.5 s
+            # region; a blind cut every 10 s would fall at 10.5 s, in the middle of a word.
+            self._write_wav(wav, [(1, 0.0), (6.5, 0.3), (1, 0.0), (8, 0.3), (1, 0.0)])
+            lengths = []
+            def recognize(path):
+                with wave.open(str(path), 'rb') as w:
+                    lengths.append(w.getnframes() / w.getframerate())
+                return 'texto'
+            segments = transcribe_recordings([AudioSource(wav, 'local', 0)], recognizer=recognize,
+                                             chunk_seconds=10, skip_silence=True)
+            self.assertEqual(2, len(segments))
+            self.assertTrue(all(length <= 10 for length in lengths))
+            self.assertGreaterEqual(segments[0].end, 7.5)  # the cut falls inside the pause
+            self.assertLessEqual(segments[0].end, 8.5)
+            self.assertEqual(segments[0].end, segments[1].start)  # no audio lost at the cut
+            self.assertAlmostEqual(0.5, segments[0].start, delta=0.01)
+            self.assertAlmostEqual(17.0, segments[1].end, delta=0.01)
+
     def test_requires_local_model(self):
         with self.assertRaisesRegex(CapabilityError, 'directorio local'):
             load_recognizer(None)

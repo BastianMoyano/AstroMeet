@@ -66,7 +66,8 @@ def speech_regions(samples, rate: int, *, max_seconds: float,
     """Return (start, end) sample ranges that contain sound, padded and merged.
 
     A conservative energy gate: it only drops stretches that are clearly silent, so quiet
-    speech is kept. Regions longer than max_seconds are split for the recognizer.
+    speech is kept. Regions longer than max_seconds are split for the recognizer at their
+    quietest frame in the second half of each piece, so cuts fall on pauses, not mid-word.
     """
     import numpy as np
 
@@ -98,10 +99,25 @@ def speech_regions(samples, rate: int, *, max_seconds: float,
         if sound_frames < min_frames:
             continue
         while end - start > limit:
-            pieces.append((start, start + limit))
-            start += limit
+            cut = _quietest_cut(rms, frame, start + max(1, limit // 2), start + limit)
+            pieces.append((start, cut))
+            start = cut
         pieces.append((start, end))
     return pieces
+
+
+def _quietest_cut(rms, frame: int, low: int, high: int) -> int:
+    """Return the sample in [low, high] at the centre of the quietest frame, or high if none fits.
+
+    Ties go to the latest frame, so pieces stay as long as the recognizer allows.
+    """
+    first = max(0, -(-(low - frame // 2) // frame))
+    last = min(len(rms) - 1, (high - frame // 2) // frame)
+    if first > last:
+        return high
+    window = rms[first:last + 1]
+    index = first + len(window) - 1 - int(window[::-1].argmin())
+    return index * frame + frame // 2
 
 
 def transcribe_recordings(
