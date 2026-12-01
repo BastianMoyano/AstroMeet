@@ -89,6 +89,7 @@ from .moments import capture_moment, format_offset, load_moments, moments_for_mi
 from .ocr import load_participants, merge_participants, read_teams_names
 from .sharing import PackageError, export_meeting, import_meeting, read_package, suggest_placement
 from .storage import Storage
+from .followup import previous_filing
 from .tasks import meeting_day, meeting_recap, overdue_tasks
 from .tasks_ui import TasksPage
 from .transcription import AudioSource, CapabilityError, export_transcript, transcribe_recordings
@@ -2405,10 +2406,31 @@ class MainWindow(QMainWindow):
         else:
             self._set_status(f"Grabando solo audio, sin hablante visual. {visual_problem}", tone="warning")
         self._placeholder_title = (meeting_id, title) if name_from_teams else None
-        self._name_from_teams()
+        if name_from_teams:
+            self._name_from_teams()  # files it too once the Teams subject arrives
+        else:
+            self._file_like_previous(meeting_id)  # a title you wrote is already the real one
         self._refresh()
         self._astro_safely(self.astro.recording_started)
         return True
+
+    def _file_like_previous(self, meeting_id: str) -> None:
+        """A recording left in the Cofre goes where the last meeting with the same title is filed."""
+        try:
+            meeting = self.store.get_meeting(meeting_id)
+            if meeting is None or meeting["organization_id"]:
+                return  # a place chosen by hand is never changed
+            filing = previous_filing(self.store, str(meeting["title"]), exclude=meeting_id)
+            if filing is None:
+                return
+            organization_id, project_id, label = filing
+            self.store.move_meeting(meeting_id, organization_id, project_id)
+            self.store.add_event(meeting_id, "filed_like_previous", label)
+        except Exception as exc:  # noqa: BLE001 - filing is a convenience; the recording goes on
+            print(f"Filing like the previous meeting: {exc}", file=sys.stderr)
+            return
+        self.placement_picker.set_placement(organization_id, project_id)  # recent list follows it
+        self._set_status(f"Archivada en {label}, como la {meeting['title']} anterior.", tone="success")
 
     def _name_from_teams(self) -> None:
         """Give a recording with a placeholder title the subject of the open Teams meeting, once.
@@ -2434,6 +2456,7 @@ class MainWindow(QMainWindow):
         except Exception as exc:  # noqa: BLE001 - naming is a convenience; the recording goes on
             print(f"Meeting title from Teams: {exc}", file=sys.stderr)
             return
+        self._file_like_previous(meeting_id)
         self._refresh()
 
     def stop_recording(self) -> None:

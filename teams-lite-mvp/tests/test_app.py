@@ -362,6 +362,60 @@ class QuickStartTests(unittest.TestCase):
             finally:
                 self._close(window)
 
+    def _previous_daily(self, storage):
+        zenith = storage.create_organization('Zenith')
+        crm = storage.create_project(zenith, 'CRM')
+        earlier = storage.create_meeting('Daily Zenith', organization_id=zenith, project_id=crm)
+        storage.finish_meeting(earlier)
+        return zenith, crm
+
+    def test_a_follow_up_is_filed_where_the_previous_meeting_is(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch('teams_lite.app.Recorder', _FakeRecorder), \
+                mock.patch('teams_lite.app.teams_meeting_title', return_value='Daily Zenith'):
+            storage = Storage(d)
+            zenith, crm = self._previous_daily(storage)
+            window = self._window(d)
+            try:
+                window.quick_start_recording()  # Astro's quick capture lands in the Cofre
+                meeting = storage.get_meeting(window.meeting_id)
+                self.assertEqual((zenith, crm), (meeting['organization_id'], meeting['project_id']))
+                self.assertEqual('Archivada en Zenith › CRM, como la Daily Zenith anterior.',
+                                 window.status_label.text())
+            finally:
+                self._close(window)
+
+            window = self._window(d)
+            try:
+                window.title_input.setText('Daily Zenith')  # typed, recorded in the Cofre
+                window.start_recording()
+                meeting = storage.get_meeting(window.meeting_id)
+                self.assertEqual((zenith, crm), (meeting['organization_id'], meeting['project_id']))
+            finally:
+                self._close(window)
+
+    def test_a_place_chosen_by_hand_or_a_placeholder_title_is_never_filed(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch('teams_lite.app.Recorder', _FakeRecorder):
+            storage = Storage(d)
+            self._previous_daily(storage)
+            other = storage.create_organization('Otra')
+            window = self._window(d)
+            try:
+                window.title_input.setText('Daily Zenith')
+                window.placement_picker.set_placement(other, None)
+                window.start_recording()
+                self.assertEqual(other, storage.get_meeting(window.meeting_id)['organization_id'])
+            finally:
+                self._close(window)
+
+            placeholder = storage.create_meeting('Reunión rápida', organization_id=other)
+            storage.finish_meeting(placeholder)
+            window = self._window(d)
+            try:
+                window.quick_start_recording()  # no Teams title: "Reunión rápida" matches nothing
+                self.assertIsNone(storage.get_meeting(window.meeting_id)['organization_id'])
+            finally:
+                self._close(window)
+
     def test_a_title_you_wrote_is_never_replaced(self):
         with tempfile.TemporaryDirectory() as d, mock.patch('teams_lite.app.Recorder', _FakeRecorder), \
                 mock.patch('teams_lite.app.teams_meeting_title', return_value='Daily Zenith'):

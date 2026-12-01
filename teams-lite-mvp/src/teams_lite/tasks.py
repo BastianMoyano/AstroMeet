@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from .followup import earlier_meetings
 from .minutes import load_minutes
 from .search import normalize
 from .storage import ANY, Storage
@@ -241,21 +242,13 @@ def _meeting_tasks(store: Storage, meeting: dict) -> list[MeetingTask] | None:
     return tasks
 
 
-def _same_title(title: str) -> str:
-    return " ".join(normalize(title).split())
-
-
 def meeting_recap(store: Storage, title: str, today: date, *, exclude: str | None = None) -> str | None:
     """What the last meeting with this title left pending, said before a follow-up starts.
 
     None when no earlier meeting has that title (ignoring case, accents and spacing); `exclude` is
     the recording in progress, which may already carry the same title.
     """
-    wanted = _same_title(title)
-    if not wanted:
-        return None
-    last = next((meeting for meeting in store.list_meetings()  # newest first
-                 if meeting["id"] != exclude and _same_title(str(meeting["title"])) == wanted), None)
+    last = next(iter(earlier_meetings(store, title, exclude=exclude)), None)
     if last is None:
         return None
     name = str(last["title"])
