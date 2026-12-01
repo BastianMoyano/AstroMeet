@@ -25,6 +25,9 @@ SECTIONS = {
     "Grabar": ("grabar", "La sala de comando de Astro", "Captura, transcribe y convierte tus reuniones en conocimiento."),
     "Biblioteca": ("biblioteca", "La biblioteca de Astro",
                    "Explora reuniones, revisa sus momentos y conversa con la IA desde un mismo lugar."),
+    # Tareas reuses the planning room's art until it has its own.
+    "Tareas": ("organizacion", "La pizarra de Astro",
+               "Las tareas que dejaron tus reuniones, en un solo lugar para marcarlas como hechas."),
     "Organización": ("organizacion", "La sala de planificación",
                      "Organiza tus reuniones por organización y proyecto, y mantén todo en orden."),
     "Mascota": ("mascota", "La habitación de Astro", "Configura cómo te acompaña Astro durante tus reuniones."),

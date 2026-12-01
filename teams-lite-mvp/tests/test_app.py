@@ -48,7 +48,7 @@ class AppTests(unittest.TestCase):
                 self.assertIn('abrir AstroMeet', window.mascot.sprite.toolTip())
                 self.assertEqual(
                     [window.side_nav.item(index).text() for index in range(window.side_nav.count())],
-                    ['Grabar', 'Biblioteca', 'Organización', 'Mascota'],
+                    ['Grabar', 'Biblioteca', 'Tareas', 'Organización', 'Mascota'],
                 )
                 self.assertTrue(all(not window.side_nav.item(index).icon().isNull()
                                     for index in range(window.side_nav.count())))
@@ -579,7 +579,7 @@ class MascotUiTests(unittest.TestCase):
 
                 self.assertFalse(page.preview.frame_timer.isActive())  # the section is not on screen yet
                 window.show()
-                window.side_nav.setCurrentRow(3)
+                window.side_nav.setCurrentRow(4)
                 self.assertTrue(page.preview.frame_timer.isActive())
                 page.motion_checkbox.setChecked(False)
                 self.assertFalse(page.preview.frame_timer.isActive())  # a still image, like Astro itself
@@ -601,7 +601,7 @@ class MascotUiTests(unittest.TestCase):
             window = self._window(d)
             try:
                 page = window.mascot_page
-                window.side_nav.setCurrentRow(3)
+                window.side_nav.setCurrentRow(4)
                 self.assertIs(window.pages.currentWidget(), page)
                 self.assertEqual(page.title_input.text(), 'Reunión rápida')
 
@@ -1998,14 +1998,16 @@ class LibraryUiTests(unittest.TestCase):
             window.timer.stop()
             try:
                 labels = [window.side_nav.item(row).text() for row in range(window.side_nav.count())]
-                self.assertEqual(labels, ['Grabar', 'Biblioteca', 'Organización', 'Mascota'])
+                self.assertEqual(labels, ['Grabar', 'Biblioteca', 'Tareas', 'Organización', 'Mascota'])
                 self.assertIs(window.pages.currentWidget(), window.recording_page)
                 self.assertTrue(window.recording_page.isAncestorOf(window.start_button))
 
                 window.side_nav.setCurrentRow(1)
                 self.assertIs(window.pages.currentWidget(), window.preview_page)
-                window.side_nav.setCurrentRow(2)
+                window.side_nav.setCurrentRow(3)
                 self.assertIs(window.pages.currentWidget(), window.admin_page)
+                window.side_nav.setCurrentRow(2)
+                self.assertIs(window.pages.currentWidget(), window.tasks_page)
                 window.side_nav.setCurrentRow(0)
                 self.assertIs(window.pages.currentWidget(), window.recording_page)
             finally:
@@ -2336,6 +2338,8 @@ class RoomRedesignTests(unittest.TestCase):
             'Grabar': ('La sala de comando de Astro', 'Captura, transcribe y convierte tus reuniones en conocimiento.'),
             'Biblioteca': ('La biblioteca de Astro',
                            'Explora reuniones, revisa sus momentos y conversa con la IA desde un mismo lugar.'),
+            'Tareas': ('La pizarra de Astro',
+                       'Las tareas que dejaron tus reuniones, en un solo lugar para marcarlas como hechas.'),
             'Organización': ('La sala de planificación',
                              'Organiza tus reuniones por organización y proyecto, y mantén todo en orden.'),
             'Mascota': ('La habitación de Astro', 'Configura cómo te acompaña Astro durante tus reuniones.'),
@@ -2949,6 +2953,82 @@ class GalleryShareUiTests(_DataDirUiCase):
             window.close()
 
 
+class CallPromptUiTests(_DataDirUiCase):
+    TEAMS_IN_CALL = [('MSTeams_8wekyb3d8bbwe', 100, 0)]
+
+    def _window_in_call(self, entries):
+        from teams_lite.call_detection import CallWatcher
+        window = self._window()
+        window._call_timer.stop()
+        window._call_watcher = CallWatcher(confirm_seconds=0)
+        patcher = mock.patch('teams_lite.app.microphone_users', return_value=entries)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return window
+
+    def test_astro_asks_whether_to_record_once_per_call_and_records_on_grabar(self):
+        window = self._window_in_call(self.TEAMS_IN_CALL)
+        try:
+            self.assertTrue(window._call_timer.interval() > 0)
+            window.quick_start_recording = mock.Mock()
+            window._check_for_call()
+            window._check_for_call()  # the microphone stayed in use: now it asks
+            self.assertEqual('Parece que estás en una llamada de Teams. ¿Quieres grabar?', window.mascot.bubble.text())
+            self.assertFalse(window.mascot.bubble.isHidden())
+            self.assertTrue(window.mascot.actions_open())
+            self.assertEqual('Grabar', window.mascot.record_button.text())
+
+            window.mascot.bubble.hide()
+            window._check_for_call()
+            self.assertTrue(window.mascot.bubble.isHidden())  # asked once for this call
+
+            window.mascot.record_button.click()
+            window.quick_start_recording.assert_called_once_with()
+        finally:
+            window.close()
+
+    def test_with_astro_hidden_a_window_asks_instead(self):
+        window = self._window_in_call(self.TEAMS_IN_CALL)
+        try:
+            window.mascot_page.show_checkbox.setChecked(False)
+            window.quick_start_recording = mock.Mock()
+            window._check_for_call()
+            window._check_for_call()
+            prompt = window._call_prompt
+            self.assertTrue(prompt.isVisible())
+            self.assertEqual('Parece que estás en una llamada de Teams. ¿Quieres grabar?', prompt.text())
+            [record] = [button for button in prompt.buttons() if button.text() == 'Grabar']
+            record.click()
+            window.quick_start_recording.assert_called_once_with()
+        finally:
+            window._call_prompt.close()
+            window.close()
+
+    def test_turning_the_option_off_or_using_other_apps_never_asks(self):
+        window = self._window_in_call([('C:#obs-studio#obs64.exe', 100, 0)])
+        try:
+            window._check_for_call()
+            window._check_for_call()
+            self.assertNotIn('¿Quieres grabar?', window.mascot.bubble.text())  # Astro may still greet
+            self.assertFalse(window.mascot.actions_open())
+            self.assertIsNone(window._call_prompt)
+        finally:
+            window.close()
+        window = self._window_in_call(self.TEAMS_IN_CALL)
+        try:
+            page = window.mascot_page
+            self.assertTrue(page.ask_on_call_checkbox.isChecked())
+            page.ask_on_call_checkbox.setChecked(False)
+            from teams_lite.mascot import load_mascot_settings
+            self.assertFalse(load_mascot_settings(self.data).ask_on_call)
+            window._check_for_call()
+            window._check_for_call()
+            self.assertNotIn('¿Quieres grabar?', window.mascot.bubble.text())
+            self.assertFalse(window.mascot.actions_open())
+        finally:
+            window.close()
+
+
 class LibrarySearchUiTests(_DataDirUiCase):
     def _meeting(self, storage, title, turns=(), minutes=None, **placement):
         from teams_lite.transcription import TranscriptSegment, export_transcript
@@ -3038,78 +3118,88 @@ class LibrarySearchUiTests(_DataDirUiCase):
             window.close()
 
 
-class CallPromptUiTests(_DataDirUiCase):
-    TEAMS_IN_CALL = [('MSTeams_8wekyb3d8bbwe', 100, 0)]
+class TasksSectionUiTests(_DataDirUiCase):
+    TABLE = '## Tareas\n| Tarea | Responsable | Fecha |\n|---|---|---|\n'
 
-    def _window_in_call(self, entries):
-        from teams_lite.call_detection import CallWatcher
+    def _meeting(self, storage, title, rows, **placement):
+        meeting = storage.create_meeting(title, **placement)
+        storage.finish_meeting(meeting)
+        if rows is not None:
+            (self.data / meeting / 'minutes.md').write_text(self.TABLE + rows, encoding='utf-8')
+        return meeting
+
+    @staticmethod
+    def _rows(page):
+        return [tuple(page.table.item(row, column).text() for column in range(1, 5))
+                for row in range(page.table.rowCount())]
+
+    def test_tasks_section_lists_filters_and_marks_tasks_done(self):
+        from teams_lite.tasks import load_done
+        storage = Storage(self.data)
+        zenith = storage.create_organization('Zenith')
+        crm = storage.create_project(zenith, 'CRM')
+        filed = self._meeting(storage, 'Daily CRM',
+                              '| Migrar el CRM | Luis | viernes |\n| Enviar la propuesta | Ana | No indicado |\n',
+                              organization_id=zenith, project_id=crm)
+        self._meeting(storage, 'Suelta', '| Llamar al cliente | Bea | hoy |\n')
         window = self._window()
-        window._call_timer.stop()
-        window._call_watcher = CallWatcher(confirm_seconds=0)
-        patcher = mock.patch('teams_lite.app.microphone_users', return_value=entries)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        return window
-
-    def test_astro_asks_whether_to_record_once_per_call_and_records_on_grabar(self):
-        window = self._window_in_call(self.TEAMS_IN_CALL)
         try:
-            self.assertTrue(window._call_timer.interval() > 0)
-            window.quick_start_recording = mock.Mock()
-            window._check_for_call()
-            window._check_for_call()  # the microphone stayed in use: now it asks
-            self.assertEqual('Parece que estás en una llamada de Teams. ¿Quieres grabar?', window.mascot.bubble.text())
-            self.assertFalse(window.mascot.bubble.isHidden())
-            self.assertTrue(window.mascot.actions_open())
-            self.assertEqual('Grabar', window.mascot.record_button.text())
+            page = window.tasks_page
+            self.assertEqual(['Grabar', 'Biblioteca', 'Tareas', 'Organización', 'Mascota'],
+                             [window.side_nav.item(row).text() for row in range(window.side_nav.count())])
+            window.side_nav.setCurrentRow(2)
+            self.assertIs(window.pages.currentWidget(), page)
+            self.assertEqual([('Llamar al cliente', 'Bea', 'hoy', 'Suelta'),
+                              ('Migrar el CRM', 'Luis', 'viernes', 'Daily CRM'),
+                              ('Enviar la propuesta', 'Ana', 'No indicado', 'Daily CRM')], self._rows(page))
+            self.assertEqual('3 pendientes', page.summary.text())
 
-            window.mascot.bubble.hide()
-            window._check_for_call()
-            self.assertTrue(window.mascot.bubble.isHidden())  # asked once for this call
+            self.assertFalse(page.project_combo.isEnabled())  # a project belongs to an organization
+            page.organization_combo.setCurrentIndex(page.organization_combo.findText('Zenith'))
+            page.project_combo.setCurrentIndex(page.project_combo.findText('CRM'))
+            self.assertEqual(['Migrar el CRM', 'Enviar la propuesta'], [row[0] for row in self._rows(page)])
 
-            window.mascot.record_button.click()
-            window.quick_start_recording.assert_called_once_with()
+            page.table.item(0, 0).setCheckState(Qt.CheckState.Checked)
+            self.assertEqual(['Enviar la propuesta'], [row[0] for row in self._rows(page)])  # done tasks hide
+            self.assertEqual('1 pendiente · 1 hecha', page.summary.text())
+            self.assertEqual(1, len(load_done(self.data / filed)))
+            page.hide_done.setChecked(False)
+            self.assertEqual([Qt.CheckState.Checked, Qt.CheckState.Unchecked],
+                             [page.table.item(row, 0).checkState() for row in range(page.table.rowCount())])
         finally:
             window.close()
 
-    def test_with_astro_hidden_a_window_asks_instead(self):
-        window = self._window_in_call(self.TEAMS_IN_CALL)
+        window = self._window()  # the done state survives a restart
         try:
-            window.mascot_page.show_checkbox.setChecked(False)
-            window.quick_start_recording = mock.Mock()
-            window._check_for_call()
-            window._check_for_call()
-            prompt = window._call_prompt
-            self.assertTrue(prompt.isVisible())
-            self.assertEqual('Parece que estás en una llamada de Teams. ¿Quieres grabar?', prompt.text())
-            [record] = [button for button in prompt.buttons() if button.text() == 'Grabar']
-            record.click()
-            window.quick_start_recording.assert_called_once_with()
+            window.side_nav.setCurrentRow(2)
+            self.assertEqual(['Llamar al cliente', 'Enviar la propuesta'],
+                             [row[0] for row in self._rows(window.tasks_page)])
         finally:
-            window._call_prompt.close()
             window.close()
 
-    def test_turning_the_option_off_or_using_other_apps_never_asks(self):
-        window = self._window_in_call([('C:#obs-studio#obs64.exe', 100, 0)])
+    def test_activating_a_task_opens_its_meeting_minutes(self):
+        storage = Storage(self.data)
+        meeting = self._meeting(storage, 'Kickoff', '| Revisar el contrato | Ana | lunes |\n')
+        window = self._window()
         try:
-            window._check_for_call()
-            window._check_for_call()
-            self.assertNotIn('¿Quieres grabar?', window.mascot.bubble.text())  # Astro may still greet
-            self.assertFalse(window.mascot.actions_open())
-            self.assertIsNone(window._call_prompt)
+            window.side_nav.setCurrentRow(2)
+            page = window.tasks_page
+            page.table.itemActivated.emit(page.table.item(0, 1))
+            self.assertEqual(0, window.side_nav.currentRow())
+            self.assertEqual(meeting, window._selected_meeting_id())
+            self.assertIs(window.transcript_stack.currentWidget(), window.minutes_view)
         finally:
             window.close()
-        window = self._window_in_call(self.TEAMS_IN_CALL)
+
+    def test_without_tasks_the_section_says_where_they_come_from(self):
+        storage = Storage(self.data)
+        self._meeting(storage, 'Sin minuta', None)
+        window = self._window()
         try:
-            page = window.mascot_page
-            self.assertTrue(page.ask_on_call_checkbox.isChecked())
-            page.ask_on_call_checkbox.setChecked(False)
-            from teams_lite.mascot import load_mascot_settings
-            self.assertFalse(load_mascot_settings(self.data).ask_on_call)
-            window._check_for_call()
-            window._check_for_call()
-            self.assertNotIn('¿Quieres grabar?', window.mascot.bubble.text())
-            self.assertFalse(window.mascot.actions_open())
+            window.side_nav.setCurrentRow(2)
+            page = window.tasks_page
+            self.assertIs(page.stack.currentWidget(), page.empty_state)
+            self.assertIn('minuta', page.empty_state.text())
         finally:
             window.close()
 
