@@ -3297,6 +3297,76 @@ class CallPromptUiTests(_DataDirUiCase):
             window.close()
 
 
+class BackupCardUiTests(_DataDirUiCase):
+    def _card(self, window, folder):
+        card = window.backup_card
+        card.choose_folder = lambda: str(folder)
+        card.change_button.click()
+        return card
+
+    def test_back_up_now_and_change_the_options(self):
+        from teams_lite.backup import load_backup_settings
+        storage = Storage(self.data)
+        meeting = storage.create_meeting('Daily')
+        storage.finish_meeting(meeting)
+        (self.data / meeting / 'minutes.md').write_text('# Minuta', encoding='utf-8')
+        window = self._window()
+        try:
+            self.assertIs(window.backup_card.parent(), window.admin_page)  # under Organización
+            card = self._card(window, self.out)
+            self.assertEqual(str(self.out), load_backup_settings(self.data).folder)
+            self.assertIn(str(self.out), card.folder_label.text())
+            card.now_button.click()
+            self._wait_for(lambda: 'Último respaldo' in card.status_label.text())
+            self.assertTrue((self.out / meeting / 'minutes.md').is_file())
+            self.assertIn('Respaldo listo', window.status_label.text())
+            self.assertIsNotNone(load_backup_settings(self.data).last_utc)
+            self.assertFalse(card.restore_button.isEnabled())  # meetings are here: nothing to restore over
+
+            card.enabled_checkbox.setChecked(False)
+            self.assertFalse(load_backup_settings(self.data).enabled)
+        finally:
+            window.close()
+
+    def test_restore_on_a_new_pc(self):
+        from teams_lite.backup import run_backup
+        storage = Storage(self.other)  # the old PC
+        meeting = storage.create_meeting('Daily')
+        storage.finish_meeting(meeting)
+        run_backup(self.other, self.out)
+        window = self._window()  # a new, empty AstroMeet
+        try:
+            card = self._card(window, self.out)
+            self.assertTrue(card.restore_button.isEnabled())
+            card.confirm = mock.Mock(return_value=False)
+            card.restore_button.click()
+            self.assertEqual([], Storage(self.data).list_meetings())  # nothing happens without confirming
+            card.confirm = mock.Mock(return_value=True)
+            card.restore_button.click()
+            self.assertEqual(['Daily'], [row['title'] for row in Storage(self.data).list_meetings()])
+            self.assertIn('Se restauró 1 reunión', window.status_label.text())
+            self.assertFalse(card.restore_button.isEnabled())
+        finally:
+            window.close()
+
+    def test_the_daily_backup_runs_only_when_due(self):
+        from teams_lite.backup import BackupSettings, save_backup_settings
+        window = self._window()
+        try:
+            save_backup_settings(self.data, BackupSettings(True, str(self.out), None))
+            window.backup_card.reload()
+            with mock.patch.object(window.backup_card, 'run_now') as run_now:
+                window.backup_card.run_if_due()
+                run_now.assert_called_once_with()
+            save_backup_settings(self.data, BackupSettings(False, str(self.out), None))
+            window.backup_card.reload()
+            with mock.patch.object(window.backup_card, 'run_now') as run_now:
+                window.backup_card.run_if_due()
+                run_now.assert_not_called()
+        finally:
+            window.close()
+
+
 class CallRecapUiTests(_DataDirUiCase):
     TEAMS_IN_CALL = [('MSTeams_8wekyb3d8bbwe', 100, 0)]
     PROMPT = 'Parece que estás en una llamada de Teams. ¿Quieres grabar?'

@@ -89,6 +89,7 @@ from .moments import capture_moment, format_offset, load_moments, moments_for_mi
 from .ocr import load_participants, merge_participants, read_teams_names
 from .sharing import PackageError, export_meeting, import_meeting, read_package, suggest_placement
 from .storage import Storage
+from .backup_ui import BackupCard
 from .followup import previous_filing
 from .people import load_people
 from .tasks import meeting_day, meeting_recap, overdue_tasks
@@ -1434,7 +1435,18 @@ class MainWindow(QMainWindow):
             "delete": _render_svg("trash", COLORS["danger"], 14),
         })
         page.changed.connect(self._library_changed)
+        self.backup_card = BackupCard(self.store, page)
+        page.layout().addWidget(self.backup_card)
+        self.backup_card.status.connect(self._set_status)
+        self.backup_card.restored.connect(self._library_changed)
         return page
+
+    def start_daily_backup(self) -> None:
+        """Back up once a day: shortly after opening and then checked every hour (main() only)."""
+        self._backup_timer = QTimer(self)
+        self._backup_timer.timeout.connect(self.backup_card.run_if_due)
+        self._backup_timer.start(60 * 60 * 1000)
+        QTimer.singleShot(60 * 1000, self.backup_card.run_if_due)
 
     def _build_mascot(self) -> QWidget:
         """Astro (the floating mascot) and its Mascota section, both driven by data/mascot.json."""
@@ -3358,6 +3370,7 @@ def main(argv: list[str] | None = None) -> int:
     window.show()
     window.show_whats_new_if_updated()
     window.check_for_updates_async()
+    window.start_daily_backup()
     return application.exec()
 
 
