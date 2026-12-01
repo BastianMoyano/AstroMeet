@@ -218,6 +218,10 @@ class MeetingTitleTests(unittest.TestCase):
             TeamsWindow(5, "Barra de control de uso compartido | Microsoft Teams", (0, 0, 400, 60)),
             TeamsWindow(6, "TeamsLite - Explorador de archivos", (0, 0, 900, 600)),
             TeamsWindow(7, " | Microsoft Teams", (0, 0, 900, 600)),
+            # The main window with no chat selected only names its section (seen on a real PC).
+            TeamsWindow(8, "Chat | Microsoft Teams", (0, 0, 1600, 1000)),
+            TeamsWindow(9, "Calendario | Microsoft Teams", (0, 0, 1600, 1000)),
+            TeamsWindow(10, "Activity | Microsoft Teams", (0, 0, 1600, 1000)),
         ]
         self.assertIsNone(meeting_title_from_windows(others))
         self.assertIsNone(meeting_title_from_windows([]))
