@@ -1262,6 +1262,7 @@ class MainWindow(QMainWindow):
         self.preview_page = self._build_preview_page()
         self.tasks_page = TasksPage(self.store)
         self.tasks_page.open_meeting.connect(self.open_task_meeting)
+        self.tasks_page.copied.connect(lambda message: self._set_status(message, tone="success"))
         self.admin_page = self._build_admin_page()
         self.mascot_page = self._build_mascot()
 

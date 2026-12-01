@@ -10,8 +10,10 @@ Branch: `feat/minutes-with-real-dates` (after 5a40b57, minutes with real dates).
   - Assumption: only pending tasks in the current filters are copied, one line per task, estimated or overdue dates marked.
 
 ## Tasks
-- T1 S1 inline — recap when a Teams call starts — pending
-- T2 S2 inline — owner filter and "Copiar para Teams" — pending
+- T1 S1 inline — recap when a Teams call starts — done, RED then GREEN, suite 369 OK — bf06cba
+- T2 S2 inline — owner filter and "Copiar para Teams" — done, RED then GREEN, suite 370 OK — see git log
 
 ## Log
 - L1 (2026-12-01, user): "y estas se relaizaron 2. Repaso antes de la reunión. [...] 3. Tareas por responsable, listas para mandar. [...]?" then "si" to doing them now on the same branch for 0.11.0.
+- L2: T1 done. meeting_recap picks the newest earlier meeting with the same normalized title (excluding the recording in progress); the recap shares the "¿Quieres grabar?" bubble, else Astro.say + status line; once per call; Mascota option recap_on_call.
+- L3: T2 done. Owner combo keyed by normalized owner (first spelling shown); Copiar para Teams copies pending tasks of the current filters as 'Owner: task (vie 04/12[, vencida|, estimada])'. Read-only check on the installed app's data: 45 distinct owners, 19 pending lines.

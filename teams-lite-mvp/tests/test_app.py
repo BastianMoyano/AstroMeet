@@ -3462,6 +3462,38 @@ class TasksSectionUiTests(_DataDirUiCase):
         finally:
             window.close()
 
+    def test_filter_by_owner_and_copy_the_pending_tasks_for_teams(self):
+        storage = Storage(self.data)
+        self._meeting(storage, 'Daily CRM', '| Migrar el CRM | Luis | viernes |\n| Enviar la propuesta | ana | No indicado |\n'
+                      '| Llamar al cliente | Ana | hoy |\n| Enviar el acta | Bea | Realizado |\n')
+        window = self._tasks_window(date(2026, 12, 3))
+        try:
+            window.side_nav.setCurrentRow(2)
+            page = window.tasks_page
+            self.assertEqual(['Todos los responsables', 'ana', 'Bea', 'Luis'],
+                             [page.owner_combo.itemText(index) for index in range(page.owner_combo.count())])
+
+            page.copy_button.click()
+            self.assertEqual('Tareas pendientes:\n'
+                             'ana: Llamar al cliente (mar 01/12, vencida)\n'
+                             'ana: Enviar la propuesta (mar 08/12, estimada)\n'
+                             'Luis: Migrar el CRM (vie 04/12)\n',
+                             QApplication.clipboard().text())  # done tasks stay out; owners ignore case
+            self.assertEqual('3 tareas copiadas. Pégalas en el chat de Teams.', window.status_label.text())
+
+            page.owner_combo.setCurrentIndex(page.owner_combo.findText('Luis'))
+            self.assertEqual(['Migrar el CRM'], [row[0] for row in self._rows(page)])
+            self.assertEqual('1 pendiente', page.summary.text())
+            page.copy_button.click()
+            self.assertEqual('Tareas pendientes:\nLuis: Migrar el CRM (vie 04/12)\n', QApplication.clipboard().text())
+
+            page.owner_combo.setCurrentIndex(page.owner_combo.findText('Bea'))
+            self.assertFalse(page.copy_button.isEnabled())  # nothing pending to send
+            page.refresh()
+            self.assertEqual('Bea', page.owner_combo.currentText())  # the choice survives a refresh
+        finally:
+            window.close()
+
     def test_a_task_done_in_the_meeting_says_so_until_reopened(self):
         storage = Storage(self.data)
         self._meeting(storage, 'Seguimiento', '| Enviar el acta | Ana | Realizado |\n')
