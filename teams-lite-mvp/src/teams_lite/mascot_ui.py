@@ -154,7 +154,7 @@ class MascotWidget(QWidget):
             self._fold_timer.stop()
 
     def ask_to_record(self, message: str) -> None:
-        """Say the message and unfold the actions, so Grabar is one click away; ignoring it means no."""
+        """Say the message and unfold the actions, so Grabar or Detener is one click away; ignoring it means no."""
         self._keep_sprite_still(lambda: self._show_bubble(message))
         self._bubble_timer.start(PROMPT_SECONDS * 1000)
         self.set_actions_open(True)
@@ -438,7 +438,12 @@ class MascotSettingsPage(QWidget):
             "Astro pregunta una vez por llamada"
         )
         self.ask_on_call_checkbox.setChecked(settings.ask_on_call)
-        for checkbox in (self.show_checkbox, self.sound_checkbox, self.motion_checkbox, self.ask_on_call_checkbox):
+        self.ask_on_call_end_checkbox = QCheckBox("Preguntar si termino la grabación cuando se corta la llamada")
+        self.ask_on_call_end_checkbox.setToolTip(
+            "Si grabas una llamada y la aplicación suelta el micrófono unos segundos, Astro pregunta una vez"
+        )
+        self.ask_on_call_end_checkbox.setChecked(settings.ask_on_call_end)
+        for checkbox in self._option_checkboxes():
             options.addWidget(checkbox)
         row = QHBoxLayout()
         row.setSpacing(8)
@@ -509,7 +514,7 @@ class MascotSettingsPage(QWidget):
         self.preview.set_motion(settings.motion)
         self.reload_characters()
 
-        for checkbox in (self.show_checkbox, self.sound_checkbox, self.motion_checkbox, self.ask_on_call_checkbox):
+        for checkbox in self._option_checkboxes():
             checkbox.toggled.connect(lambda _checked: self._emit())
         self.title_input.editingFinished.connect(self._emit)
         self.placement_picker.organization_combo.currentIndexChanged.connect(lambda _index: self._emit())
@@ -557,11 +562,16 @@ class MascotSettingsPage(QWidget):
         self._settings.position = None
         self.changed.emit(self._settings)
 
+    def _option_checkboxes(self) -> tuple[QCheckBox, ...]:
+        return (self.show_checkbox, self.sound_checkbox, self.motion_checkbox, self.ask_on_call_checkbox,
+                self.ask_on_call_end_checkbox)
+
     def _emit(self) -> None:
         self._settings.enabled = self.show_checkbox.isChecked()
         self._settings.sound = self.sound_checkbox.isChecked()
         self._settings.motion = self.motion_checkbox.isChecked()
         self._settings.ask_on_call = self.ask_on_call_checkbox.isChecked()
+        self._settings.ask_on_call_end = self.ask_on_call_end_checkbox.isChecked()
         self._settings.title = self.title_input.text().strip() or DEFAULT_TITLE
         self._settings.organization_id = self.placement_picker.organization_id()
         self._settings.project_id = self.placement_picker.project_id()

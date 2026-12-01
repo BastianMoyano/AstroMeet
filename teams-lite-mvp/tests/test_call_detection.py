@@ -5,8 +5,10 @@ from unittest import mock
 
 from teams_lite.call_detection import (
     MICROPHONE_KEY,
+    CallEndWatcher,
     CallWatcher,
     active_call_apps,
+    call_end_prompt,
     call_prompt,
     microphone_users,
 )
@@ -58,6 +60,43 @@ class CallWatcherTests(unittest.TestCase):
         self.assertIsNone(watcher.update(['Teams'], 0, recording=True))
         self.assertIsNone(watcher.update(['Teams'], 10, recording=True))
         self.assertIsNone(watcher.update(['Teams'], 20, recording=False))
+
+
+class CallEndWatcherTests(unittest.TestCase):
+    def test_asks_once_when_the_recorded_call_ends(self):
+        watcher = CallEndWatcher(confirm_seconds=6)
+        self.assertIsNone(watcher.update(['Teams'], 0, recording=True))
+        self.assertIsNone(watcher.update([], 10, recording=True))
+        self.assertIsNone(watcher.update([], 13, recording=True))  # switching headsets releases it briefly
+        self.assertEqual('Teams', watcher.update([], 16, recording=True))
+        self.assertIsNone(watcher.update([], 30, recording=True))  # "no" means keep recording
+        self.assertIsNone(watcher.update(['Zoom'], 40, recording=True))  # another call joins the recording
+        self.assertIsNone(watcher.update([], 46, recording=True))
+        self.assertEqual('Zoom', watcher.update([], 52, recording=True))
+
+    def test_a_brief_release_never_asks(self):
+        watcher = CallEndWatcher(confirm_seconds=6)
+        watcher.update(['Teams'], 0, recording=True)
+        watcher.update([], 10, recording=True)
+        watcher.update(['Teams'], 14, recording=True)  # the microphone came back: still in the call
+        self.assertIsNone(watcher.update([], 18, recording=True))
+        self.assertEqual('Teams', watcher.update([], 24, recording=True))
+
+    def test_never_asks_for_a_recording_without_a_call(self):
+        watcher = CallEndWatcher(confirm_seconds=6)
+        self.assertIsNone(watcher.update([], 0, recording=True))  # an in-person meeting
+        self.assertIsNone(watcher.update([], 60, recording=True))
+
+    def test_stopping_the_recording_forgets_the_call(self):
+        watcher = CallEndWatcher(confirm_seconds=6)
+        watcher.update(['Teams'], 0, recording=True)
+        watcher.update(['Teams'], 5, recording=False)  # stopped by hand during the call
+        self.assertIsNone(watcher.update([], 10, recording=True))  # a new recording, no call yet
+        self.assertIsNone(watcher.update([], 30, recording=True))
+
+    def test_the_prompt_names_the_app(self):
+        self.assertEqual('Parece que terminó la llamada de Teams. ¿Termino la grabación?', call_end_prompt('Teams'))
+        self.assertEqual('Parece que terminó la llamada en Chrome. ¿Termino la grabación?', call_end_prompt('Chrome'))
 
 
 class _FakeKey:

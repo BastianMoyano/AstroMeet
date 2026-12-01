@@ -59,7 +59,7 @@ from PySide6.QtWidgets import (
 
 from . import __version__
 from .audio import Recorder
-from .call_detection import CallWatcher, active_call_apps, call_prompt, microphone_users
+from .call_detection import CallEndWatcher, CallWatcher, active_call_apps, call_end_prompt, call_prompt, microphone_users
 from .config import AppConfig, default_config_path, load_config
 from .hotkey import (
     MOMENT_HOTKEY_ID,
@@ -1124,25 +1124,34 @@ class MainWindow(QMainWindow):
         self.timer.timeout.connect(self._refresh)
         self.timer.start(2_000)
         self._call_watcher = CallWatcher()
+        self._call_end_watcher = CallEndWatcher()
         self._call_prompt: QMessageBox | None = None
         self._call_timer = QTimer(self)
         self._call_timer.timeout.connect(self._check_for_call)
         self._call_timer.start(3_000)
 
     def _check_for_call(self) -> None:
-        """Ask once whether to record when a call app has been using the microphone for a few seconds."""
-        if not self.mascot_page.settings().ask_on_call:
+        """Ask once whether to record when a call starts, and whether to stop when the recorded call ends."""
+        settings = self.mascot_page.settings()
+        if not (settings.ask_on_call or settings.ask_on_call_end):
             return
         try:
             active = active_call_apps(microphone_users())
         except Exception as exc:  # noqa: BLE001 - noticing calls is a convenience, never a failure
             print(f"Call detection: {exc}", file=sys.stderr)
             return
-        app = self._call_watcher.update(active, time.monotonic(), recording=self.recorder is not None)
-        if app is not None:
-            self._ask_to_record(call_prompt(app))
+        now, recording = time.monotonic(), self.recorder is not None
+        started = self._call_watcher.update(active, now, recording=recording)
+        ended = self._call_end_watcher.update(active, now, recording=recording)
+        if started is not None and settings.ask_on_call:
+            self._ask_about_call(call_prompt(started), "Grabar", "Ahora no", self.quick_start_recording,
+                                 when_recording=False)
+        elif ended is not None and settings.ask_on_call_end:
+            self._ask_about_call(call_end_prompt(ended), "Terminar", "Seguir grabando", self.stop_recording,
+                                 when_recording=True)
 
-    def _ask_to_record(self, message: str) -> None:
+    def _ask_about_call(self, message: str, accept: str, reject: str, action, *, when_recording: bool) -> None:
+        """Astro asks with its actions unfolded (Grabar or Detener one click away); without Astro, a window asks."""
         if self.mascot_page.settings().enabled:
             self._astro_safely(self.mascot.ask_to_record, message)
             return
@@ -1151,12 +1160,14 @@ class MainWindow(QMainWindow):
             self._call_prompt.close()
         prompt = QMessageBox(QMessageBox.Icon.Question, "AstroMeet", message)
         prompt.setStyleSheet(self.styleSheet())  # a separate top-level window: it does not inherit it
-        record = prompt.addButton("Grabar", QMessageBox.ButtonRole.AcceptRole)
-        prompt.addButton("Ahora no", QMessageBox.ButtonRole.RejectRole)
+        accept_button = prompt.addButton(accept, QMessageBox.ButtonRole.AcceptRole)
+        prompt.addButton(reject, QMessageBox.ButtonRole.RejectRole)
         prompt.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
         prompt.setWindowModality(Qt.WindowModality.NonModal)
+        # The answer may come late: act only if recording is still in the state the question was about.
         prompt.buttonClicked.connect(
-            lambda button: self.quick_start_recording() if button is record and self.recorder is None else None
+            lambda button: action() if button is accept_button and (self.recorder is not None) == when_recording
+            else None
         )
         self._call_prompt = prompt
         prompt.show()

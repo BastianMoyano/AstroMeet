@@ -105,3 +105,39 @@ class CallWatcher:
             return None
         self._asked = True
         return apps[0]
+
+
+def call_end_prompt(app: str) -> str:
+    where = f"en {app}" if app in BROWSERS else f"de {app}"
+    return f"Parece que terminó la llamada {where}. ¿Termino la grabación?"
+
+
+class CallEndWatcher:
+    """Decides when to offer stopping: once, after the call being recorded let go of the microphone.
+
+    A recording during which no call app used the microphone (an in-person meeting) never asks,
+    and a brief release (switching headsets) does not count as the end of the call.
+    """
+
+    def __init__(self, confirm_seconds: float = 6.0):
+        self.confirm_seconds = confirm_seconds
+        self._app: str | None = None  # the call seen during this recording, until asked about
+        self._since: float | None = None
+
+    def update(self, active: Iterable[str], now: float, *, recording: bool) -> str | None:
+        """The call app whose call has just ended, or None."""
+        if not recording:
+            self._app = self._since = None
+            return None
+        apps = [app for app in CALL_APPS if app in set(active)]
+        if apps:
+            self._app, self._since = apps[0], None
+            return None
+        if self._app is None:
+            return None
+        if self._since is None:
+            self._since = now
+        if now - self._since < self.confirm_seconds:
+            return None
+        app, self._app, self._since = self._app, None, None
+        return app
