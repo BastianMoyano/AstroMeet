@@ -5,6 +5,7 @@ import threading
 import time
 import unittest
 import zipfile
+from datetime import date
 from pathlib import Path
 from unittest import mock
 
@@ -3192,13 +3193,21 @@ class LibrarySearchUiTests(_DataDirUiCase):
 
 class TasksSectionUiTests(_DataDirUiCase):
     TABLE = '## Tareas\n| Tarea | Responsable | Fecha |\n|---|---|---|\n'
+    TUESDAY = '2026-12-01T15:00:00+00:00'  # Tuesday 1 December 2026, midday in Chile
 
-    def _meeting(self, storage, title, rows, **placement):
+    def _meeting(self, storage, title, rows, started=TUESDAY, **placement):
         meeting = storage.create_meeting(title, **placement)
         storage.finish_meeting(meeting)
+        with storage._connect() as db:
+            db.execute('UPDATE meetings SET started_utc=? WHERE id=?', (started, meeting))
         if rows is not None:
             (self.data / meeting / 'minutes.md').write_text(self.TABLE + rows, encoding='utf-8')
         return meeting
+
+    def _tasks_window(self, today):
+        window = self._window()
+        window.tasks_page.today = lambda: today
+        return window
 
     @staticmethod
     def _rows(page):
@@ -3213,17 +3222,17 @@ class TasksSectionUiTests(_DataDirUiCase):
         filed = self._meeting(storage, 'Daily CRM',
                               '| Migrar el CRM | Luis | viernes |\n| Enviar la propuesta | Ana | No indicado |\n',
                               organization_id=zenith, project_id=crm)
-        self._meeting(storage, 'Suelta', '| Llamar al cliente | Bea | hoy |\n')
-        window = self._window()
+        self._meeting(storage, 'Suelta', '| Llamar al cliente | Bea | hoy |\n', started='2026-12-01T16:00:00+00:00')
+        window = self._tasks_window(date(2026, 12, 1))
         try:
             page = window.tasks_page
             self.assertEqual(['Grabar', 'Biblioteca', 'Tareas', 'Organización', 'Mascota'],
                              [window.side_nav.item(row).text() for row in range(window.side_nav.count())])
             window.side_nav.setCurrentRow(2)
             self.assertIs(window.pages.currentWidget(), page)
-            self.assertEqual([('Llamar al cliente', 'Bea', 'hoy', 'Suelta'),
-                              ('Migrar el CRM', 'Luis', 'viernes', 'Daily CRM'),
-                              ('Enviar la propuesta', 'Ana', 'No indicado', 'Daily CRM')], self._rows(page))
+            self.assertEqual([('Llamar al cliente', 'Bea', 'mar 01/12', 'Suelta'),
+                              ('Migrar el CRM', 'Luis', 'vie 04/12', 'Daily CRM'),
+                              ('Enviar la propuesta', 'Ana', 'mar 08/12 (estimada)', 'Daily CRM')], self._rows(page))
             self.assertEqual('3 pendientes', page.summary.text())
 
             self.assertFalse(page.project_combo.isEnabled())  # a project belongs to an organization
@@ -3272,6 +3281,48 @@ class TasksSectionUiTests(_DataDirUiCase):
             page = window.tasks_page
             self.assertIs(page.stack.currentWidget(), page.empty_state)
             self.assertIn('minuta', page.empty_state.text())
+        finally:
+            window.close()
+
+    def test_overdue_tasks_are_marked_and_counted(self):
+        storage = Storage(self.data)
+        self._meeting(storage, 'Seguimiento', '| Llamar al cliente | Bea | hoy |\n'
+                      '| Migrar el CRM | Luis | 15/12/2026 |\n| Enviar la propuesta | Ana | No indicado |\n')
+        window = self._tasks_window(date(2026, 12, 9))
+        try:
+            window.side_nav.setCurrentRow(2)
+            page = window.tasks_page
+            self.assertEqual(['Vencida · mar 01/12', 'mar 15/12', 'Vencida · mar 08/12 (estimada)'],
+                             [row[2] for row in self._rows(page)])
+            self.assertEqual('3 pendientes · 2 vencidas', page.summary.text())
+            self.assertEqual('En la minuta: «No indicado». Sin fecha: 5 días hábiles después de la reunión.',
+                             page.table.item(2, 3).toolTip())
+            self.assertEqual('En la minuta: «hoy».', page.table.item(0, 3).toolTip())
+            self.assertNotEqual(page.table.item(1, 1).foreground().color(), page.table.item(0, 1).foreground().color())
+
+            page.table.item(0, 0).setCheckState(Qt.CheckState.Checked)  # a done task is never overdue
+            self.assertEqual('2 pendientes · 1 vencida · 1 hecha', page.summary.text())
+        finally:
+            window.close()
+
+    def test_on_start_astro_warns_about_overdue_tasks(self):
+        storage = Storage(self.data)
+        self._meeting(storage, 'Seguimiento', '| Llamar al cliente | Bea | hoy |\n| Migrar el CRM | Luis | viernes |\n')
+        window = self._window()
+        try:
+            self.assertTrue(window._overdue_timer.isActive())  # shortly after opening, not while it starts
+            window._warn_overdue_tasks(date(2026, 12, 2))
+            self.assertEqual('Tienes 1 tarea vencida. Está en Tareas.', window.mascot.bubble.text())
+            self.assertFalse(window.mascot.bubble.isHidden())
+            self.assertEqual('Tienes 1 tarea vencida. Está en Tareas.', window.status_label.text())
+
+            window.mascot_page.show_checkbox.setChecked(False)
+            window._warn_overdue_tasks(date(2026, 12, 7))
+            self.assertEqual('Tienes 2 tareas vencidas. Están en Tareas.', window.status_label.text())
+
+            window.status_label.setText('')
+            window._warn_overdue_tasks(date(2026, 12, 1))  # nothing overdue: nothing to say
+            self.assertEqual('', window.status_label.text())
         finally:
             window.close()
 

@@ -153,6 +153,11 @@ class MascotWidget(QWidget):
         else:
             self._fold_timer.stop()
 
+    def say(self, message: str) -> None:
+        """A notice in the bubble, longer than a reaction so it is not missed; the actions stay folded."""
+        self._keep_sprite_still(lambda: self._show_bubble(message))
+        self._bubble_timer.start(PROMPT_SECONDS * 1000)
+
     def ask_to_record(self, message: str) -> None:
         """Say the message and unfold the actions, so Grabar or Detener is one click away; ignoring it means no."""
         self._keep_sprite_still(lambda: self._show_bubble(message))

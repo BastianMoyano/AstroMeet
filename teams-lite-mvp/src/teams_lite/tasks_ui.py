@@ -1,7 +1,10 @@
 """The Tareas section: the tasks of every meeting's minutes in one place, to mark them done."""
 from __future__ import annotations
 
+from datetime import date
+
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -20,16 +23,38 @@ from PySide6.QtWidgets import (
 from .library_ui import NO_PROJECT_LABEL, VAULT_LABEL
 from .room import EmptyState, SectionHeader, title_row
 from .storage import ANY, Storage
-from .tasks import list_tasks, set_done
+from .tasks import DEFAULT_BUSINESS_DAYS, MeetingTask, list_tasks, set_done
 
 _ALL = "__all__"
 _NONE = "__none__"
 _TASK_ROLE = Qt.ItemDataRole.UserRole
 COLUMNS = ("Hecha", "Tarea", "Responsable", "Fecha", "Reunión")
+OVERDUE_COLOR = "#F87171"  # the app's danger color
+_WEEKDAYS = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 
 
 def _filter_value(data):
     return ANY if data == _ALL else None if data == _NONE else data
+
+
+def due_label(task: MeetingTask, today: date) -> str:
+    """The Fecha cell: "vie 04/12", the year only when it is not this one, marked when estimated or overdue."""
+    day = task.due_date
+    label = f"{_WEEKDAYS[day.weekday()]} {day:%d/%m}" + (f"/{day:%Y}" if day.year != today.year else "")
+    if task.due_estimated:
+        label += " (estimada)"
+    return f"Vencida · {label}" if task.is_overdue(today) else label
+
+
+def due_tooltip(task: MeetingTask) -> str:
+    said = f"En la minuta: «{task.due}»." if task.due else "La minuta no da fecha."
+    if task.due_estimated:
+        said += f" Sin fecha: {DEFAULT_BUSINESS_DAYS} días hábiles después de la reunión."
+    return said
+
+
+def _count(number: int, singular: str, plural: str) -> str:
+    return f"{number} {singular if number == 1 else plural}"
 
 
 class TasksPage(QWidget):
@@ -40,6 +65,7 @@ class TasksPage(QWidget):
     def __init__(self, store: Storage, parent: QWidget | None = None):
         super().__init__(parent)
         self.store = store
+        self.today = date.today  # replaced in tests to pin the day overdue tasks are counted on
         page_layout = QVBoxLayout(self)
         page_layout.setContentsMargins(32, 20, 32, 24)
         page_layout.setSpacing(14)
@@ -131,11 +157,14 @@ class TasksPage(QWidget):
         organization = _filter_value(self.organization_combo.currentData())
         project = _filter_value(self.project_combo.currentData()) if organization not in (ANY, None) else ANY
         tasks = list_tasks(self.store, organization_id=organization, project_id=project)
+        today = self.today()
         done = sum(task.done for task in tasks)
-        pending = len(tasks) - done
-        summary = f"{pending} {'pendiente' if pending == 1 else 'pendientes'}"
+        overdue = sum(task.is_overdue(today) for task in tasks)
+        summary = _count(len(tasks) - done, "pendiente", "pendientes")
+        if overdue:
+            summary += " · " + _count(overdue, "vencida", "vencidas")
         if done:
-            summary += f" · {done} {'hecha' if done == 1 else 'hechas'}"
+            summary += " · " + _count(done, "hecha", "hechas")
         self.summary.setText(summary)
         shown = [task for task in tasks if not (task.done and self.hide_done.isChecked())]
         self.table.blockSignals(True)
@@ -148,10 +177,14 @@ class TasksPage(QWidget):
             check.setCheckState(Qt.CheckState.Checked if task.done else Qt.CheckState.Unchecked)
             check.setData(_TASK_ROLE, (task.meeting_id, task.key))
             self.table.setItem(row, 0, check)
-            for column, text in enumerate((task.text, task.owner, task.due, task.title), start=1):
+            overdue_task = task.is_overdue(today)
+            for column, text in enumerate((task.text, task.owner, due_label(task, today), task.title), start=1):
                 item = QTableWidgetItem(text)
                 item.setData(_TASK_ROLE, (task.meeting_id, task.key))
+                if overdue_task:
+                    item.setForeground(QBrush(QColor(OVERDUE_COLOR)))
                 self.table.setItem(row, column, item)
+            self.table.item(row, 3).setToolTip(due_tooltip(task))
         self.table.blockSignals(False)
         if shown:
             self.stack.setCurrentWidget(self.table)

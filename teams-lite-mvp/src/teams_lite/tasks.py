@@ -2,6 +2,7 @@
 
 The minutes ask the AI for a "Tareas" table with the columns Tarea, Responsable and Fecha (see minutes.py).
 Which tasks are done is kept in each meeting's folder, so it travels with the meeting.
+A task without a readable date is due DEFAULT_BUSINESS_DAYS after its meeting, as follow-ups usually are.
 """
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ import json
 import os
 import re
 from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from .minutes import load_minutes
@@ -17,6 +19,14 @@ from .search import normalize
 from .storage import ANY, Storage
 
 TASKS_FILE = "tasks.json"
+DEFAULT_BUSINESS_DAYS = 5
+_MONTHS = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
+           "noviembre", "diciembre")
+_WEEKDAYS = ("lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo")
+_ISO_DATE = re.compile(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b")
+_NUMERIC_DATE = re.compile(r"\b(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2}|\d{4}))?\b")
+_WORDED_DATE = re.compile(r"\b(\d{1,2}) de (" + "|".join(_MONTHS) + r"|setiembre)(?: (?:de|del) (\d{4}))?\b")
+_RELATIVE_DAYS = (("pasado manana", 2), ("manana", 1), ("hoy", 0))
 _HEADING = re.compile(r"^(?:#{1,6}\s*(?P<hash>.+?)\s*#*|\*\*(?P<bold>.+?)\*\*:?)$")
 _TABLE_RULE = re.compile(r"^\|?[\s:|-]+\|?$")
 
@@ -37,12 +47,79 @@ class MeetingTask:
     due: str
     key: str
     done: bool
+    due_date: date
+    due_estimated: bool  # the minutes gave no readable date: DEFAULT_BUSINESS_DAYS after the meeting
+
+    def is_overdue(self, today: date) -> bool:
+        return not self.done and self.due_date < today
 
 
 def task_key(text: str, owner: str) -> str:
     """Identifies a task across regenerated minutes: same wording and owner, ignoring case and accents."""
     normalized = " ".join(normalize(text).split()) + "\x1f" + " ".join(normalize(owner).split())
     return hashlib.sha1(normalized.encode("utf-8")).hexdigest()[:16]
+
+
+def add_business_days(start: date, days: int) -> date:
+    """`days` working days (Monday to Friday) after `start`; holidays are not known."""
+    day = start
+    while days > 0:
+        day += timedelta(days=1)
+        if day.weekday() < 5:
+            days -= 1
+    return day
+
+
+def _date_or_none(year: int, month: int, day: int) -> date | None:
+    try:
+        return date(year, month, day)
+    except ValueError:
+        return None
+
+
+def _read_date(text: str, meeting_day: date) -> date | None:
+    """The date a task's "Fecha" cell names, read from the meeting's day; None when it names none."""
+    words = " ".join(normalize(text).split())
+    if match := _ISO_DATE.search(words):
+        return _date_or_none(*(int(part) for part in match.groups()))
+    found = None
+    if match := _NUMERIC_DATE.search(words):
+        day, month, year = match.groups()
+        found = (int(day), int(month), year)
+    elif match := _WORDED_DATE.search(words):
+        day, month, year = match.groups()
+        found = (int(day), 9 if month == "setiembre" else _MONTHS.index(month) + 1, year)
+    if found is not None:
+        day, month, year = found
+        if year is not None:
+            return _date_or_none(int(year) + (2000 if len(year) == 2 else 0), month, day)
+        result = _date_or_none(meeting_day.year, month, day)
+        if result is not None and result < meeting_day:  # "5/1" said in December is next January
+            result = _date_or_none(meeting_day.year + 1, month, day)
+        return result
+    for phrase, offset in _RELATIVE_DAYS:
+        if re.search(rf"\b{phrase}\b", words):
+            return meeting_day + timedelta(days=offset)
+    for index, name in enumerate(_WEEKDAYS):
+        if re.search(rf"\b{name}\b", words):
+            return meeting_day + timedelta(days=(index - meeting_day.weekday() - 1) % 7 + 1)  # the next one
+    return None
+
+
+def due_date(text: str, meeting_day: date) -> tuple[date, bool]:
+    """When a task is due, and whether that date was estimated because the minutes gave none."""
+    found = _read_date(text, meeting_day)
+    if found is not None:
+        return found, False
+    return add_business_days(meeting_day, DEFAULT_BUSINESS_DAYS), True
+
+
+def _meeting_day(started_utc) -> date:
+    """The local calendar day a meeting started on."""
+    try:
+        return datetime.fromisoformat(str(started_utc)).astimezone().date()
+    except ValueError:
+        return date.today()
 
 
 def _cell(text: str) -> str:
@@ -120,8 +197,14 @@ def list_tasks(store: Storage, *, organization_id=ANY, project_id=ANY) -> list[M
         if not minutes:
             continue
         done = load_done(folder)
+        meeting_day = _meeting_day(meeting["started_utc"])
         for task in parse_tasks(minutes):
             key = task_key(task.text, task.owner)
             result.append(MeetingTask(meeting["id"], str(meeting["title"]), task.text, task.owner, task.due,
-                                      key, key in done))
+                                      key, key in done, *due_date(task.due, meeting_day)))
     return result
+
+
+def overdue_tasks(store: Storage, today: date) -> list[MeetingTask]:
+    """Tasks not done whose due date is before today, newest meeting first."""
+    return [task for task in list_tasks(store) if task.is_overdue(today)]

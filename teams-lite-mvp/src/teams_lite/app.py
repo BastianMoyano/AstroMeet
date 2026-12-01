@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime
+from datetime import date, datetime
 import json
 from pathlib import Path
 import re
@@ -89,6 +89,7 @@ from .moments import capture_moment, format_offset, load_moments, moments_for_mi
 from .ocr import load_participants, merge_participants, read_teams_names
 from .sharing import PackageError, export_meeting, import_meeting, read_package, suggest_placement
 from .storage import Storage
+from .tasks import overdue_tasks
 from .tasks_ui import TasksPage
 from .transcription import AudioSource, CapabilityError, export_transcript, transcribe_recordings
 from .updates import UpdateInfo, check_for_update
@@ -96,6 +97,8 @@ from .visual_speakers import append_observation, apply_visual_speakers, load_obs
 from .wevisone import VisualModelUnavailable, WeVisOneDetector, visual_model_problem
 from .window_capture import FrameSampler, TeamsWindowUnavailable, capture_teams_frame
 
+
+OVERDUE_WARNING_DELAY_MS = 5_000
 
 COLORS = {
     "background": "#0E0F3A",
@@ -1129,6 +1132,26 @@ class MainWindow(QMainWindow):
         self._call_timer = QTimer(self)
         self._call_timer.timeout.connect(self._check_for_call)
         self._call_timer.start(3_000)
+        # Once per launch, after the window settles: reading every minutes file must not slow the start.
+        self._overdue_timer = QTimer(self)
+        self._overdue_timer.setSingleShot(True)
+        self._overdue_timer.timeout.connect(lambda: self._warn_overdue_tasks())
+        self._overdue_timer.start(OVERDUE_WARNING_DELAY_MS)
+
+    def _warn_overdue_tasks(self, today: date | None = None) -> None:
+        """Say how many tasks are overdue, in the status line and through Astro; nothing when none are."""
+        try:
+            count = len(overdue_tasks(self.store, today or date.today()))
+        except Exception as exc:  # noqa: BLE001 - a reminder must never break the app
+            print(f"Overdue tasks: {exc}", file=sys.stderr)
+            return
+        if not count:
+            return
+        message = ("Tienes 1 tarea vencida. Está en Tareas." if count == 1
+                   else f"Tienes {count} tareas vencidas. Están en Tareas.")
+        self._set_status(message, tone="warning")
+        if self.mascot_page.settings().enabled:
+            self._astro_safely(self.mascot.say, message)
 
     def _check_for_call(self) -> None:
         """Ask once whether to record when a call starts, and whether to stop when the recorded call ends."""

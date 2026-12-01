@@ -1,10 +1,21 @@
 import json
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 
 from teams_lite.storage import Storage
-from teams_lite.tasks import TASKS_FILE, list_tasks, load_done, parse_tasks, set_done, task_key
+from teams_lite.tasks import (
+    TASKS_FILE,
+    add_business_days,
+    due_date,
+    list_tasks,
+    load_done,
+    overdue_tasks,
+    parse_tasks,
+    set_done,
+    task_key,
+)
 
 MINUTES = """# Minuta: Daily
 
@@ -98,6 +109,74 @@ class TaskStatusTests(unittest.TestCase):
         self.assertEqual(['Nueva', 'Nueva', 'Vieja'],
                          [task.title for task in list_tasks(self.store, organization_id=zenith, project_id=crm)])
         self.assertEqual(['B'], [task.text for task in list_tasks(self.store, organization_id=None)])
+
+    def test_each_task_has_a_due_date_and_overdue_ones_are_listed(self):
+        minutes = ('## Tareas\n| Tarea | Responsable | Fecha |\n|---|---|---|\n'
+                   '| Enviar la propuesta | Ana | 2026-12-03 |\n'
+                   '| Revisar el contrato | Luis | No indicado |\n'
+                   '| Migrar el CRM | Luis | 15 de diciembre |\n'
+                   '| Llamar al cliente | Bea | lunes |\n')
+        meeting = self._meeting('Seguimiento', minutes)
+        with self.store._connect() as db:  # Tuesday 1 December 2026, midday in Chile
+            db.execute("UPDATE meetings SET started_utc='2026-12-01T15:00:00+00:00' WHERE id=?", (meeting,))
+        tasks = list_tasks(self.store)
+        self.assertEqual([(date(2026, 12, 3), False), (date(2026, 12, 8), True), (date(2026, 12, 15), False),
+                          (date(2026, 12, 7), False)],
+                         [(task.due_date, task.due_estimated) for task in tasks])
+
+        today = date(2026, 12, 8)
+        self.assertEqual(['Enviar la propuesta', 'Llamar al cliente'],
+                         [task.text for task in overdue_tasks(self.store, today)])  # due today is not overdue yet
+        set_done(self.store.root / meeting, task_key('Enviar la propuesta', 'Ana'), True)
+        self.assertEqual(['Llamar al cliente'], [task.text for task in overdue_tasks(self.store, today)])
+        self.assertEqual(['Revisar el contrato', 'Llamar al cliente'],
+                         [task.text for task in overdue_tasks(self.store, date(2026, 12, 9))])
+
+
+class DueDateTests(unittest.TestCase):
+    MEETING = date(2026, 12, 1)  # a Tuesday
+
+    def test_without_a_date_a_task_is_due_five_business_days_after_its_meeting(self):
+        for text in ('No indicado', '', '—', 'próxima semana', 'cuando se pueda'):
+            self.assertEqual((date(2026, 12, 8), True), due_date(text, self.MEETING), text)
+        self.assertEqual((date(2026, 12, 11), True), due_date('No indicado', date(2026, 12, 4)))  # from a Friday
+        self.assertEqual((date(2026, 12, 11), True), due_date('No indicado', date(2026, 12, 5)))  # from a Saturday
+
+    def test_business_days_skip_weekends(self):
+        self.assertEqual(date(2026, 12, 8), add_business_days(date(2026, 12, 1), 5))
+        self.assertEqual(date(2026, 12, 7), add_business_days(date(2026, 12, 4), 1))
+        self.assertEqual(date(2026, 12, 4), add_business_days(date(2026, 12, 4), 0))
+
+    def test_written_dates(self):
+        cases = {
+            '2026-12-15': date(2026, 12, 15),
+            '15/12/2026': date(2026, 12, 15),
+            '15-12-26': date(2026, 12, 15),
+            '15/12': date(2026, 12, 15),
+            '5/1': date(2027, 1, 5),  # earlier than the meeting: next year
+            '15 de diciembre': date(2026, 12, 15),
+            '3 de enero de 2027': date(2027, 1, 3),
+            'Antes del 10 de Diciembre': date(2026, 12, 10),
+            'Viernes 11/12': date(2026, 12, 11),  # the full date wins over the weekday
+        }
+        for text, expected in cases.items():
+            self.assertEqual((expected, False), due_date(text, self.MEETING), text)
+
+    def test_relative_days_count_from_the_meeting(self):
+        cases = {
+            'hoy': date(2026, 12, 1),
+            'mañana': date(2026, 12, 2),
+            'Pasado mañana': date(2026, 12, 3),
+            'viernes': date(2026, 12, 4),
+            'el Miércoles': date(2026, 12, 2),
+            'martes': date(2026, 12, 8),  # said on a Tuesday: the next one
+        }
+        for text, expected in cases.items():
+            self.assertEqual((expected, False), due_date(text, self.MEETING), text)
+
+    def test_impossible_dates_count_as_no_date(self):
+        self.assertEqual((date(2026, 12, 8), True), due_date('31/02', self.MEETING))
+        self.assertEqual((date(2026, 12, 8), True), due_date('40 de enero', self.MEETING))
 
 
 if __name__ == '__main__':
