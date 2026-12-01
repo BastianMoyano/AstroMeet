@@ -21,7 +21,7 @@ It does not use Node, Electron, a GPU, or private Microsoft Teams APIs.
 - SQLite meetings, streams, segments, timestamps, statuses, and error events.
 - Automatic post-recording transcription pipeline with CPU-only ONNX provider selection.
 - Transcription progress on the meeting's card in "Grabaciones recientes" ("Transcribiendo 45 %" plus a progress bar), measured by the share of audio already processed.
-- Update notice: on startup the app asks GitHub for the latest release and, when it is newer, offers to download its installer.
+- Updates: on startup the app asks GitHub for the latest release and, when it is newer, downloads and verifies its installer in the background, then installs it with no windows on **Reiniciar y actualizar** or when AstroMeet closes, and shows its *Novedades*.
 - Timestamped JSON and plain-text transcript export.
 - Conservative labels: microphone is `Local`; loopback is `Remote/Unknown`.
 - Optional screenshot plus Tesseract OCR name hints.
@@ -211,7 +211,16 @@ Uninstalling removes the program and the Parakeet model it downloaded (other fol
 
 ### Updates
 
-When AstroMeet opens, it asks `https://api.github.com/repos/BastianMoyano/Trans-lite-team/releases/latest` for the latest release, in the background and with a 5-second timeout. The request carries no meeting data, only a generic `TeamsLite-update-check` user agent. If the tag (for example `v0.2.0`) is newer than the running version, a banner offers **Descargar actualización**, which opens the release's `TeamsLite-Setup-<version>.exe` in the browser, and **Ahora no**. Offline, rate-limited or unexpected answers show nothing. Close AstroMeet before running the new installer; it upgrades in place and keeps meetings, `config.json` and the model.
+When AstroMeet opens, it asks `https://api.github.com/repos/BastianMoyano/Trans-lite-team/releases/latest` for the latest release, in the background and with a 5-second timeout. The request carries no meeting data, only a generic `TeamsLite-update-check` user agent. Offline, rate-limited or unexpected answers show nothing.
+
+If the tag (for example `v0.2.0`) is newer than the running version, a banner says so and, as Orca does, AstroMeet downloads `TeamsLite-Setup-<version>.exe` by itself into `data/.updates/`, showing the progress:
+
+- **Only a verified installer is used.** It must come from `https://github.com/BastianMoyano/Trans-lite-team/releases/download/` and its SHA-256 must match the digest GitHub publishes for the asset; a file that does not match is deleted. Without a digest, or when the download fails, the banner falls back to **Descargar actualización**, which opens the installer in the browser.
+- **Reiniciar y actualizar** closes AstroMeet, runs the installer with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /MERGETASKS=!tesseract /RELAUNCH=1` (log in `data/.updates/install.log`) and the installer opens AstroMeet again. Not while recording.
+- **Closing AstroMeet** with an update ready installs it the same way, without reopening the app.
+- **Novedades** shows the release notes before updating, and the first launch of the new version shows *Novedades de AstroMeet <version>* once; then the downloaded installer is removed. Release notes are written in Spanish, since the app shows them.
+
+The background install keeps meetings, `config.json`, the model and the earlier choice of desktop shortcut; it never installs Tesseract, which needs an administrator prompt.
 
 To publish an update, raise `version` in `pyproject.toml` and `__version__` in `src/teams_lite/__init__.py` (a test keeps them equal), run `.uild_windows.ps1 -Installer`, and attach `dist/installer/TeamsLite-Setup-<version>.exe` to a GitHub release tagged `v<version>`.
 
