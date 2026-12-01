@@ -90,6 +90,7 @@ from .ocr import load_participants, merge_participants, read_teams_names
 from .sharing import PackageError, export_meeting, import_meeting, read_package, suggest_placement
 from .storage import Storage
 from .followup import previous_filing
+from .people import load_people
 from .tasks import meeting_day, meeting_recap, overdue_tasks
 from .tasks_ui import TasksPage
 from .transcription import AudioSource, CapabilityError, export_transcript, transcribe_recordings
@@ -2970,13 +2971,14 @@ class MainWindow(QMainWindow):
         meeting_dir = self.store.root / meeting_id
         meeting = self.store.get_meeting(meeting_id)
         day = meeting_day(meeting["started_utc"]) if meeting else None
+        people = [person.name for person in load_people(self.store.root)]
         self._minutes_jobs.add(meeting_id)
         self._sync_minutes_controls()
         self._set_status(f"Generando la minuta con {_CLI_LABELS[cli]}… puede tardar 1–2 minutos.")
 
         def work() -> None:
             try:
-                generate_minutes(transcript, meeting_dir, cli=cli, meeting_day=day)
+                generate_minutes(transcript, meeting_dir, cli=cli, meeting_day=day, people=people)
                 self.signals.minutes_ready.emit(meeting_id)
             except MinutesError as exc:
                 self.signals.minutes_failed.emit(meeting_id, str(exc))

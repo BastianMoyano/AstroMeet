@@ -1016,8 +1016,9 @@ class MinutesUiTests(unittest.TestCase):
     def test_generate_minutes_uses_selected_cli_and_shows_the_result(self):
         calls = []
 
-        def fake_generate(transcript, meeting_dir, *, cli, meeting_day):
+        def fake_generate(transcript, meeting_dir, *, cli, meeting_day, people):
             calls.append((transcript, Path(meeting_dir), cli, meeting_day))
+            self.assertEqual([], people)  # nobody gathered in Personas yet
             (Path(meeting_dir) / 'minutes.md').write_text('# Minuta\n\n## Decisiones\n- Migrar antes del 30\n', encoding='utf-8')
             return Path(meeting_dir) / 'minutes.md'
 
@@ -3679,6 +3680,44 @@ class TasksSectionUiTests(_DataDirUiCase):
             self.assertFalse(page.copy_button.isEnabled())  # nothing pending to send
             page.refresh()
             self.assertEqual('Bea', page.owner_combo.currentText())  # the choice survives a refresh
+        finally:
+            window.close()
+
+    def test_people_gather_spellings_under_one_name(self):
+        import json
+        from teams_lite.people import load_people
+        storage = Storage(self.data)
+        meeting = self._meeting(storage, 'Daily CRM', '| Migrar el CRM | luis | viernes |\n'
+                                '| Enviar la propuesta | Luis P. | viernes |\n| Llamar al cliente | Ana | hoy |\n')
+        (self.data / meeting / 'participants.json').write_text(json.dumps({'participants': ['Luis Pérez Soto']}),
+                                                               encoding='utf-8')
+        window = self._tasks_window(date(2026, 12, 1))
+        try:
+            window.side_nav.setCurrentRow(2)
+            page = window.tasks_page
+            page.people_button.click()
+            dialog = page.people_dialog
+            spellings = dialog.spelling_list
+            self.assertEqual(['Ana (1)', 'luis (1)', 'Luis P. (1)'],
+                             [spellings.item(row).text() for row in range(spellings.count())])
+            for row in (1, 2):
+                spellings.item(row).setSelected(True)
+            self.assertEqual('Luis Pérez Soto', dialog.name_combo.currentText())  # suggested by the OCR attendees
+            dialog.merge_button.click()
+
+            self.assertEqual(['luis', 'Luis P.'], list(load_people(self.data)[0].aliases))
+            self.assertEqual(['Todos los responsables', 'Ana', 'Luis Pérez Soto'],
+                             [page.owner_combo.itemText(index) for index in range(page.owner_combo.count())])
+            self.assertEqual('luis → Luis Pérez Soto (1)', spellings.item(1).text())
+            self.assertEqual(['Luis Pérez Soto ← luis, Luis P.'],
+                             [dialog.people_list.item(row).text() for row in range(dialog.people_list.count())])
+
+            dialog.people_list.item(0).setSelected(True)
+            dialog.separate_button.click()
+            self.assertEqual([], load_people(self.data))
+            self.assertEqual(['Todos los responsables', 'Ana', 'luis', 'Luis P.'],
+                             [page.owner_combo.itemText(index) for index in range(page.owner_combo.count())])
+            dialog.close()
         finally:
             window.close()
 

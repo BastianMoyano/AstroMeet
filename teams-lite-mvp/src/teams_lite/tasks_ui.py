@@ -25,7 +25,8 @@ from PySide6.QtWidgets import (
 from .library_ui import NO_PROJECT_LABEL, VAULT_LABEL
 from .room import EmptyState, SectionHeader, title_row
 from .storage import ANY, Storage
-from .search import normalize
+from .people import person_key
+from .people_ui import PeopleDialog
 from .tasks import DEFAULT_BUSINESS_DAYS, MeetingTask, list_tasks, set_done
 
 _ALL = "__all__"
@@ -55,9 +56,7 @@ def due_label(task: MeetingTask, today: date) -> str:
     return f"Vencida · {label}" if task.is_overdue(today) else label
 
 
-def owner_key(owner: str) -> str:
-    """Owners match ignoring case, accents and spacing: "ana" and "Ana" are one person."""
-    return " ".join(normalize(owner).split())
+owner_key = person_key  # owners match like people: ignoring case, accents and spacing
 
 
 def teams_message(tasks: list[MeetingTask], today: date) -> str:
@@ -134,6 +133,11 @@ class TasksPage(QWidget):
         self.hide_done.setChecked(True)
         filters.addWidget(self.hide_done)
         filters.addStretch(1)
+        self.people_button = QPushButton("Personas…")
+        self.people_button.setObjectName("ghostButton")
+        self.people_button.setToolTip("Une las distintas formas en que las minutas nombran a una misma persona")
+        filters.addWidget(self.people_button)
+        self.people_dialog: PeopleDialog | None = None
         self.copy_button = QPushButton("Copiar para Teams")
         self.copy_button.setToolTip("Copia las tareas pendientes de este filtro, una por línea, para pegarlas en un chat")
         filters.addWidget(self.copy_button)
@@ -165,6 +169,7 @@ class TasksPage(QWidget):
         self.owner_combo.currentIndexChanged.connect(lambda _index: self.refresh())
         self.hide_done.toggled.connect(lambda _checked: self.refresh())
         self.copy_button.clicked.connect(self.copy_for_teams)
+        self.people_button.clicked.connect(self.open_people)
         self.table.itemChanged.connect(self._item_changed)
         self.table.itemActivated.connect(self._activated)
         self.reload_filters()
@@ -257,6 +262,12 @@ class TasksPage(QWidget):
         self.owner_combo.setCurrentIndex(max(0, self.owner_combo.findData(chosen)))
         self.owner_combo.blockSignals(False)
         return self.owner_combo.currentData()
+
+    def open_people(self) -> None:
+        """The Personas window; the list follows every merge or separation."""
+        self.people_dialog = PeopleDialog(self.store, self)
+        self.people_dialog.changed.connect(self.refresh)
+        self.people_dialog.show()
 
     def copy_for_teams(self) -> None:
         """Put the pending tasks of the current filters on the clipboard, ready to paste in a Teams chat."""
