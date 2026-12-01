@@ -94,6 +94,38 @@ def select_teams_window(
     return max(matches, key=lambda window: (window.area, window.title.casefold(), window.handle))
 
 
+# Teams toolbars whose title has the same "<name> | Microsoft Teams" shape as a meeting window.
+_NOT_MEETINGS = {"sharing control bar", "barra de control de uso compartido", "meeting compact view",
+                 "vista compacta de la reunión"}
+
+
+def meeting_title_from_windows(windows: Iterable[TeamsWindow], suffix: str = "Microsoft Teams") -> str | None:
+    """The subject of the open Teams meeting, read from its window title "<subject> | Microsoft Teams".
+
+    The main Teams window always shows where you are first ("Chat | Ana | Microsoft Teams"), so only
+    a title with a single part before the suffix is a meeting window. A minimized window keeps its
+    title, but a visible one wins.
+    """
+    found: list[TeamsWindow] = []
+    for window in windows:
+        parts = [part.strip() for part in window.title.split(" | ")]
+        if (len(parts) == 2 and parts[1].casefold() == suffix.strip().casefold() and parts[0]
+                and parts[0].casefold() not in _NOT_MEETINGS):
+            found.append(window)
+    if not found:
+        return None
+    best = max(found, key=lambda window: (not window.minimized, window.area, window.handle))
+    return best.title.split(" | ")[0].strip()
+
+
+def teams_meeting_title(suffix: str = "Microsoft Teams") -> str | None:
+    """The open Teams meeting's subject, or None when there is none or windows cannot be listed."""
+    try:
+        return meeting_title_from_windows(list_visible_windows(), suffix)
+    except (TeamsWindowUnavailable, OSError):
+        return None
+
+
 _PW_RENDERFULLCONTENT = 0x00000002
 
 

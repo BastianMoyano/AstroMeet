@@ -95,10 +95,11 @@ from .transcription import AudioSource, CapabilityError, export_transcript, tran
 from .updates import UpdateInfo, check_for_update
 from .visual_speakers import append_observation, apply_visual_speakers, load_observations
 from .wevisone import VisualModelUnavailable, WeVisOneDetector, visual_model_problem
-from .window_capture import FrameSampler, TeamsWindowUnavailable, capture_teams_frame
+from .window_capture import FrameSampler, TeamsWindowUnavailable, capture_teams_frame, teams_meeting_title
 
 
 OVERDUE_WARNING_DELAY_MS = 5_000
+DEFAULT_MEETING_TITLE = "Reunión de Teams"  # replaced by the Teams meeting's subject when one is open
 
 COLORS = {
     "background": "#0E0F3A",
@@ -1128,6 +1129,7 @@ class MainWindow(QMainWindow):
         self.timer.start(2_000)
         self._call_watcher = CallWatcher()
         self._call_end_watcher = CallEndWatcher()
+        self._placeholder_title: tuple[str, str] | None = None  # (meeting, title) waiting for the Teams subject
         self._call_prompt: QMessageBox | None = None
         self._call_timer = QTimer(self)
         self._call_timer.timeout.connect(self._check_for_call)
@@ -1155,6 +1157,7 @@ class MainWindow(QMainWindow):
 
     def _check_for_call(self) -> None:
         """Ask once whether to record when a call starts, and whether to stop when the recorded call ends."""
+        self._name_from_teams()
         settings = self.mascot_page.settings()
         if not (settings.ask_on_call or settings.ask_on_call_end):
             return
@@ -1746,7 +1749,7 @@ class MainWindow(QMainWindow):
         field_hint = QLabel("Título de la reunión")
         field_hint.setObjectName("fieldHint")
         layout.addWidget(field_hint)
-        self.title_input = QLineEdit("Reunión de Teams")
+        self.title_input = QLineEdit(DEFAULT_MEETING_TITLE)
         self.title_input.setPlaceholderText("Escribe un título para la reunión")
         self.title_input.setAccessibleName("Título de la reunión")
         layout.addWidget(self.title_input)
@@ -2187,10 +2190,12 @@ class MainWindow(QMainWindow):
 
     def start_recording(self) -> None:
         """Record with the title, organization and project chosen in the recording card."""
+        typed = self.title_input.text().strip()
         self._start_recording(
-            self.title_input.text().strip() or "Reunión de Teams",
+            typed or DEFAULT_MEETING_TITLE,
             self.placement_picker.organization_id(),
             self.placement_picker.project_id(),
+            name_from_teams=typed in ("", DEFAULT_MEETING_TITLE),  # the field starts with the default
         )
 
     def quick_start_recording(self) -> None:
@@ -2201,10 +2206,12 @@ class MainWindow(QMainWindow):
         organization_id, project_id, problem = resolve_placement(self.store, settings)
         # Recent recordings follow the project being recorded.
         self.placement_picker.set_placement(organization_id, project_id)
-        if self._start_recording(settings.title, organization_id, project_id) and problem:
+        if self._start_recording(settings.title, organization_id, project_id, name_from_teams=True) and problem:
             self._set_status(f"Grabando. {problem}", tone="warning")
 
-    def _start_recording(self, title: str, organization_id: str | None, project_id: str | None) -> bool:
+    def _start_recording(self, title: str, organization_id: str | None, project_id: str | None, *,
+                         name_from_teams: bool = False) -> bool:
+        """`name_from_teams`: the title is the app's placeholder, so the Teams meeting's subject replaces it."""
         if self.recorder is not None:
             return False
         try:
@@ -2245,9 +2252,37 @@ class MainWindow(QMainWindow):
             self._set_status("Grabando el micrófono y el audio del sistema…")
         else:
             self._set_status(f"Grabando solo audio, sin hablante visual. {visual_problem}", tone="warning")
+        self._placeholder_title = (meeting_id, title) if name_from_teams else None
+        self._name_from_teams()
         self._refresh()
         self._astro_safely(self.astro.recording_started)
         return True
+
+    def _name_from_teams(self) -> None:
+        """Give a recording with a placeholder title the subject of the open Teams meeting, once.
+
+        Tried at start and every few seconds after, since the meeting window may open later; a title
+        changed by hand in the meantime is never replaced.
+        """
+        if self._placeholder_title is None or self.recorder is None:
+            return
+        meeting_id, placeholder = self._placeholder_title
+        if meeting_id != self.meeting_id:
+            self._placeholder_title = None
+            return
+        subject = teams_meeting_title(self.config.teams_window_title)
+        if not subject:
+            return
+        self._placeholder_title = None
+        try:
+            if self.store.get_meeting(meeting_id)["title"] != placeholder:
+                return
+            self.store.rename_meeting(meeting_id, subject)
+            self.store.add_event(meeting_id, "title_from_teams", subject)
+        except Exception as exc:  # noqa: BLE001 - naming is a convenience; the recording goes on
+            print(f"Meeting title from Teams: {exc}", file=sys.stderr)
+            return
+        self._refresh()
 
     def stop_recording(self) -> None:
         if self.recorder is None or self.meeting_id is None:
