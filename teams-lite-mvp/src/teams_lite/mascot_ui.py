@@ -31,6 +31,7 @@ from .storage import Storage
 
 DRAG_THRESHOLD = 4  # pixels: a smaller movement is a click that unfolds the actions
 ACTIONS_SECONDS = 6  # unfolded actions fold back on their own
+PROMPT_SECONDS = 30  # "¿Quieres grabar?" stays up longer: the call has just started
 FADE_MS = 160
 BUBBLE_SECONDS = 4.0
 BUBBLE_MIN_WIDTH, BUBBLE_MAX_WIDTH = 60, 240
@@ -146,11 +147,18 @@ class MascotWidget(QWidget):
 
         self._keep_sprite_still(change)
         if open_:
-            self._fold_timer.start()
+            self._fold_timer.start(ACTIONS_SECONDS * 1000)
             if self._motion:
                 self._fade_in()
         else:
             self._fold_timer.stop()
+
+    def ask_to_record(self, message: str) -> None:
+        """Say the message and unfold the actions, so Grabar is one click away; ignoring it means no."""
+        self._keep_sprite_still(lambda: self._show_bubble(message))
+        self._bubble_timer.start(PROMPT_SECONDS * 1000)
+        self.set_actions_open(True)
+        self._fold_timer.start(PROMPT_SECONDS * 1000)
 
     def _fade_in(self) -> None:
         """A short, quiet fade: the buttons unfold instead of popping in."""
@@ -424,7 +432,13 @@ class MascotSettingsPage(QWidget):
         self.sound_checkbox.setChecked(settings.sound)
         self.motion_checkbox = QCheckBox("Animaciones y movimiento (desactívalo para una imagen fija)")
         self.motion_checkbox.setChecked(settings.motion)
-        for checkbox in (self.show_checkbox, self.sound_checkbox, self.motion_checkbox):
+        self.ask_on_call_checkbox = QCheckBox("Preguntar si quiero grabar cuando empieza una llamada")
+        self.ask_on_call_checkbox.setToolTip(
+            "Cuando Teams, Zoom, Webex, Slack, Discord o el navegador usan el micrófono unos segundos, "
+            "Astro pregunta una vez por llamada"
+        )
+        self.ask_on_call_checkbox.setChecked(settings.ask_on_call)
+        for checkbox in (self.show_checkbox, self.sound_checkbox, self.motion_checkbox, self.ask_on_call_checkbox):
             options.addWidget(checkbox)
         row = QHBoxLayout()
         row.setSpacing(8)
@@ -495,7 +509,7 @@ class MascotSettingsPage(QWidget):
         self.preview.set_motion(settings.motion)
         self.reload_characters()
 
-        for checkbox in (self.show_checkbox, self.sound_checkbox, self.motion_checkbox):
+        for checkbox in (self.show_checkbox, self.sound_checkbox, self.motion_checkbox, self.ask_on_call_checkbox):
             checkbox.toggled.connect(lambda _checked: self._emit())
         self.title_input.editingFinished.connect(self._emit)
         self.placement_picker.organization_combo.currentIndexChanged.connect(lambda _index: self._emit())
@@ -547,6 +561,7 @@ class MascotSettingsPage(QWidget):
         self._settings.enabled = self.show_checkbox.isChecked()
         self._settings.sound = self.sound_checkbox.isChecked()
         self._settings.motion = self.motion_checkbox.isChecked()
+        self._settings.ask_on_call = self.ask_on_call_checkbox.isChecked()
         self._settings.title = self.title_input.text().strip() or DEFAULT_TITLE
         self._settings.organization_id = self.placement_picker.organization_id()
         self._settings.project_id = self.placement_picker.project_id()

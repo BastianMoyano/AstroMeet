@@ -22,12 +22,13 @@ class MascotSettingsTests(unittest.TestCase):
             self.assertEqual(settings.title, DEFAULT_TITLE)
             self.assertIsNone(settings.organization_id)
             self.assertIsNone(settings.position)
+            self.assertTrue(settings.ask_on_call)  # asking whether to record a call is on by default
 
     def test_settings_survive_a_save_and_load(self):
         with tempfile.TemporaryDirectory() as d:
             saved = MascotSettings(enabled=False, title='Daily ventas', organization_id='org',
                                    project_id='proj', position=(120, 640), sound=False, motion=False,
-                                   scale=4, character='brasa')
+                                   scale=4, character='brasa', ask_on_call=False)
             save_mascot_settings(d, saved)
 
             self.assertEqual(load_mascot_settings(d), saved)
