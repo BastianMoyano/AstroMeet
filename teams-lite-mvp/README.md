@@ -209,6 +209,14 @@ This builds the executable and then `dist/installer/TeamsLite-Setup-<version>.ex
 
 Uninstalling removes the program and the Parakeet model it downloaded (other folders in `%LOCALAPPDATA%\TeamsLite\models` stay); recorded meetings in `%LOCALAPPDATA%\TeamsLite\data` are kept. Meeting minutes still need the `claude` or `codex` CLI installed and signed in by each user; the installer does not bundle them.
 
+### Backup
+
+The **Respaldo** card in Organización copies the meetings once a day, without their audio, to `OneDrive - <work>\AstroMeet\Respaldo` (the work OneDrive, else the personal one; **Cambiar carpeta…** picks another). It copies a consistent snapshot of `meetings.sqlite3` and every other file of the data folder that changed (minutes, transcripts, tasks, OCR attendees, screenshots, chat history, `people.json`), skipping audio (`.wav`), `data/.chat/` and `data/.updates/`: a few MB. The first check runs a minute after AstroMeet opens and then every hour, so it backs up once per day; **Respaldar ahora** runs it at once, and the card shows the last backup. Settings live in `data/backup.json`; *Respaldar cada día (sin el audio)* turns it off. The backup folder can never be inside the data folder, or contain it. Files of meetings deleted later stay in the backup.
+
+A backup folder belongs to one AstroMeet (`astromeet-backup.json` in it names the install; `backup.json` keeps this install's own settings and is never backed up or restored). AstroMeet refuses to replace a backup that has meetings when this install has none yet (a new PC: restore first) or when the folder belongs to another install (a second PC: choose another folder). An install without meetings does not run the daily backup.
+
+**Restaurar desde el respaldo…** is only allowed in an AstroMeet without meetings or organizations, such as a new PC, so it never replaces anything; afterwards the backup folder becomes this install's. A restore that fails midway leaves the database untouched and can be retried. After confirming, it copies the backup into the data folder; restored meetings have no audio (as after *Liberar espacio*: they can be read, searched and exported, not transcribed again), and one backed up while recording comes back as interrupted.
+
 ### Updates
 
 When AstroMeet opens, it asks `https://api.github.com/repos/BastianMoyano/Trans-lite-team/releases/latest` for the latest release, in the background and with a 5-second timeout. The request carries no meeting data, only a generic `TeamsLite-update-check` user agent. Offline, rate-limited or unexpected answers show nothing.
@@ -311,6 +319,8 @@ src/teams_lite/
   followup.py       earlier meetings with the same title: recap and filing
   people.py         people and the spellings of their names (people.json)
   people_ui.py      Personas window in Tareas
+  backup.py         daily backup without audio and restore (backup.json)
+  backup_ui.py      Respaldo card in Organización
   room.py           Astro's rooms: section headers, room backdrop, side-rail lantern, illustrated empty states
   chat.py           chat workspace and multi-turn Claude/Codex sessions
   chat_ui.py        chat panel shown in Grabar and Biblioteca
