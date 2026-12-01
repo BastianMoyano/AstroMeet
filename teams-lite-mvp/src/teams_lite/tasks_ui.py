@@ -7,12 +7,14 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QCheckBox,
     QComboBox,
     QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QPushButton,
     QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
@@ -23,6 +25,7 @@ from PySide6.QtWidgets import (
 from .library_ui import NO_PROJECT_LABEL, VAULT_LABEL
 from .room import EmptyState, SectionHeader, title_row
 from .storage import ANY, Storage
+from .search import normalize
 from .tasks import DEFAULT_BUSINESS_DAYS, MeetingTask, list_tasks, set_done
 
 _ALL = "__all__"
@@ -37,13 +40,44 @@ def _filter_value(data):
     return ANY if data == _ALL else None if data == _NONE else data
 
 
+def _short_day(day: date, today: date) -> str:
+    """ "vie 04/12", with the year only when it is not this one."""
+    return f"{_WEEKDAYS[day.weekday()]} {day:%d/%m}" + (f"/{day:%Y}" if day.year != today.year else "")
+
+
 def due_label(task: MeetingTask, today: date) -> str:
-    """The Fecha cell: "vie 04/12", the year only when it is not this one, marked when estimated or overdue."""
-    day = task.due_date
-    label = f"{_WEEKDAYS[day.weekday()]} {day:%d/%m}" + (f"/{day:%Y}" if day.year != today.year else "")
+    """The Fecha cell: "vie 04/12", marked when estimated or overdue."""
+    if task.completed_in_meeting and task.done:
+        return "Hecha en la reunión"
+    label = _short_day(task.due_date, today)
     if task.due_estimated:
         label += " (estimada)"
     return f"Vencida · {label}" if task.is_overdue(today) else label
+
+
+def owner_key(owner: str) -> str:
+    """Owners match ignoring case, accents and spacing: "ana" and "Ana" are one person."""
+    return " ".join(normalize(owner).split())
+
+
+def teams_message(tasks: list[MeetingTask], today: date) -> str:
+    """The pending tasks as plain lines to paste in a Teams chat, by owner and then by date.
+
+    Each person keeps one spelling, the first seen, as in the owner filter.
+    """
+    names: dict[str, str] = {}
+    for task in tasks:
+        names.setdefault(owner_key(task.owner), task.owner)
+    pending = sorted((task for task in tasks if not task.done), key=lambda task: (owner_key(task.owner), task.due_date))
+    lines = ["Tareas pendientes:"]
+    for task in pending:
+        notes = [_short_day(task.due_date, today)]
+        if task.is_overdue(today):
+            notes.append("vencida")
+        elif task.due_estimated:
+            notes.append("estimada")
+        lines.append(f"{names[owner_key(task.owner)]}: {task.text} ({', '.join(notes)})")
+    return "\n".join(lines) + "\n"
 
 
 def due_tooltip(task: MeetingTask) -> str:
@@ -61,6 +95,7 @@ class TasksPage(QWidget):
     """Lists the minutes' tasks, newest meeting first, filtered by organization and project."""
 
     open_meeting = Signal(str)
+    copied = Signal(str)  # what to tell the user after "Copiar para Teams"
 
     def __init__(self, store: Storage, parent: QWidget | None = None):
         super().__init__(parent)
@@ -90,14 +125,20 @@ class TasksPage(QWidget):
         self.organization_combo.setAccessibleName("Organización")
         self.project_combo = QComboBox()
         self.project_combo.setAccessibleName("Proyecto")
-        for combo in (self.organization_combo, self.project_combo):
+        self.owner_combo = QComboBox()
+        self.owner_combo.setAccessibleName("Responsable")
+        for combo in (self.organization_combo, self.project_combo, self.owner_combo):
             combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
             filters.addWidget(combo)
         self.hide_done = QCheckBox("Ocultar hechas")
         self.hide_done.setChecked(True)
         filters.addWidget(self.hide_done)
         filters.addStretch(1)
+        self.copy_button = QPushButton("Copiar para Teams")
+        self.copy_button.setToolTip("Copia las tareas pendientes de este filtro, una por línea, para pegarlas en un chat")
+        filters.addWidget(self.copy_button)
         layout.addLayout(filters)
+        self._tasks: list[MeetingTask] = []
 
         self.table = QTableWidget(0, len(COLUMNS))
         self.table.setObjectName("tasksTable")
@@ -121,7 +162,9 @@ class TasksPage(QWidget):
 
         self.organization_combo.currentIndexChanged.connect(lambda _index: self._organization_changed())
         self.project_combo.currentIndexChanged.connect(lambda _index: self.refresh())
+        self.owner_combo.currentIndexChanged.connect(lambda _index: self.refresh())
         self.hide_done.toggled.connect(lambda _checked: self.refresh())
+        self.copy_button.clicked.connect(self.copy_for_teams)
         self.table.itemChanged.connect(self._item_changed)
         self.table.itemActivated.connect(self._activated)
         self.reload_filters()
@@ -157,7 +200,12 @@ class TasksPage(QWidget):
         organization = _filter_value(self.organization_combo.currentData())
         project = _filter_value(self.project_combo.currentData()) if organization not in (ANY, None) else ANY
         tasks = list_tasks(self.store, organization_id=organization, project_id=project)
+        owner = self._reload_owners(tasks)
+        if owner != _ALL:
+            tasks = [task for task in tasks if owner_key(task.owner) == owner]
+        self._tasks = tasks
         today = self.today()
+        self.copy_button.setEnabled(any(not task.done for task in tasks))
         done = sum(task.done for task in tasks)
         overdue = sum(task.is_overdue(today) for task in tasks)
         summary = _count(len(tasks) - done, "pendiente", "pendientes")
@@ -194,6 +242,30 @@ class TasksPage(QWidget):
                 "No hay tareas aquí todavía. Aparecen cuando una minuta incluye la tabla de Tareas."
             )
             self.stack.setCurrentWidget(self.empty_state)
+
+    def _reload_owners(self, tasks: list[MeetingTask]) -> str:
+        """List the owners of these tasks, keeping the chosen one when it is still there; returns its key."""
+        chosen = self.owner_combo.currentData() or _ALL
+        owners: dict[str, str] = {}
+        for task in tasks:
+            owners.setdefault(owner_key(task.owner), task.owner)  # the first spelling seen names the person
+        self.owner_combo.blockSignals(True)
+        self.owner_combo.clear()
+        self.owner_combo.addItem("Todos los responsables", _ALL)
+        for key in sorted(owners):
+            self.owner_combo.addItem(owners[key], key)
+        self.owner_combo.setCurrentIndex(max(0, self.owner_combo.findData(chosen)))
+        self.owner_combo.blockSignals(False)
+        return self.owner_combo.currentData()
+
+    def copy_for_teams(self) -> None:
+        """Put the pending tasks of the current filters on the clipboard, ready to paste in a Teams chat."""
+        pending = sum(not task.done for task in self._tasks)
+        if not pending:
+            return
+        QApplication.clipboard().setText(teams_message(self._tasks, self.today()))
+        self.copied.emit(f"{pending} tarea copiada. Pégala en el chat de Teams." if pending == 1
+                         else f"{pending} tareas copiadas. Pégalas en el chat de Teams.")
 
     def _item_changed(self, item: QTableWidgetItem) -> None:
         if item.column() != 0:

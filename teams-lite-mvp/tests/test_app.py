@@ -962,8 +962,8 @@ class MinutesUiTests(unittest.TestCase):
     def test_generate_minutes_uses_selected_cli_and_shows_the_result(self):
         calls = []
 
-        def fake_generate(transcript, meeting_dir, *, cli):
-            calls.append((transcript, Path(meeting_dir), cli))
+        def fake_generate(transcript, meeting_dir, *, cli, meeting_day):
+            calls.append((transcript, Path(meeting_dir), cli, meeting_day))
             (Path(meeting_dir) / 'minutes.md').write_text('# Minuta\n\n## Decisiones\n- Migrar antes del 30\n', encoding='utf-8')
             return Path(meeting_dir) / 'minutes.md'
 
@@ -977,8 +977,11 @@ class MinutesUiTests(unittest.TestCase):
                 window.generate_minutes_button.click()
                 self._wait(lambda: window.view_minutes_button.isChecked())
 
-                transcript, called_dir, cli = calls[0]
+                transcript, called_dir, cli, day = calls[0]
                 self.assertEqual('codex', cli)
+                from teams_lite.tasks import meeting_day
+                # The AI gets the meeting's local day to turn "el viernes" into a date.
+                self.assertEqual(meeting_day(Storage(d).get_meeting(meeting_id)['started_utc']), day)
                 self.assertEqual(meeting_dir.resolve(), called_dir.resolve())
                 self.assertTrue(transcript.startswith('Asistentes (detectados por OCR): Ana Pérez'))
                 self.assertIs(window.transcript_stack.currentWidget(), window.minutes_view)
@@ -3239,6 +3242,85 @@ class CallPromptUiTests(_DataDirUiCase):
             window.close()
 
 
+class CallRecapUiTests(_DataDirUiCase):
+    TEAMS_IN_CALL = [('MSTeams_8wekyb3d8bbwe', 100, 0)]
+    PROMPT = 'Parece que estás en una llamada de Teams. ¿Quieres grabar?'
+
+    def _last_daily(self):
+        storage = Storage(self.data)
+        meeting = storage.create_meeting('Daily Zenith')
+        storage.finish_meeting(meeting)
+        (self.data / meeting / 'minutes.md').write_text(
+            '## Tareas\n| Tarea | Responsable | Fecha |\n|---|---|---|\n| Migrar el CRM | Luis | 01/01/2020 |\n',
+            encoding='utf-8')
+        return storage
+
+    def _window_in_daily(self):
+        from teams_lite.call_detection import CallWatcher
+        window = self._window()
+        window._call_timer.stop()
+        window._call_watcher = CallWatcher(confirm_seconds=0)
+        mock.patch('teams_lite.app.microphone_users', return_value=self.TEAMS_IN_CALL).start()
+        self.title = mock.patch('teams_lite.app.teams_meeting_title', return_value='Daily Zenith').start()
+        self.addCleanup(mock.patch.stopall)
+        return window
+
+    RECAP = 'La última Daily Zenith dejó 1 tarea pendiente, 1 vencida.'
+
+    def test_the_recap_comes_with_the_question_to_record(self):
+        self._last_daily()
+        window = self._window_in_daily()
+        try:
+            window._check_for_call()
+            window._check_for_call()
+            self.assertEqual(f'{self.RECAP} {self.PROMPT}', window.mascot.bubble.text())
+            window.mascot.bubble.hide()
+            window._check_for_call()
+            self.assertTrue(window.mascot.bubble.isHidden())  # once per call
+        finally:
+            window.close()
+
+    def test_while_recording_astro_or_the_status_line_says_it_alone(self):
+        self._last_daily()
+        window = self._window_in_daily()
+        try:
+            window.recorder = mock.Mock()
+            window.meeting_id = 'otra'
+            window._check_for_call()
+            self.assertEqual(self.RECAP, window.mascot.bubble.text())
+            self.assertEqual(self.RECAP, window.status_label.text())
+        finally:
+            window.recorder = None
+            window.close()
+
+    def test_the_title_may_arrive_later_and_the_option_turns_it_off(self):
+        self._last_daily()
+        window = self._window_in_daily()
+        try:
+            window.recorder = mock.Mock()
+            self.title.return_value = None  # still in the lobby
+            window._check_for_call()
+            self.assertNotEqual(self.RECAP, window.status_label.text())
+            self.title.return_value = 'Daily Zenith'
+            window._check_for_call()
+            self.assertEqual(self.RECAP, window.status_label.text())
+        finally:
+            window.recorder = None
+            window.close()
+        window = self._window_in_daily()
+        try:
+            page = window.mascot_page
+            self.assertTrue(page.recap_on_call_checkbox.isChecked())
+            page.recap_on_call_checkbox.setChecked(False)
+            from teams_lite.mascot import load_mascot_settings
+            self.assertFalse(load_mascot_settings(self.data).recap_on_call)
+            window._check_for_call()
+            window._check_for_call()
+            self.assertEqual(self.PROMPT, window.mascot.bubble.text())
+        finally:
+            window.close()
+
+
 class CallEndPromptUiTests(_DataDirUiCase):
     TEAMS_IN_CALL = [('MSTeams_8wekyb3d8bbwe', 100, 0)]
     TEAMS_HUNG_UP = [('MSTeams_8wekyb3d8bbwe', 100, 200)]
@@ -3511,6 +3593,56 @@ class TasksSectionUiTests(_DataDirUiCase):
 
             page.table.item(0, 0).setCheckState(Qt.CheckState.Checked)  # a done task is never overdue
             self.assertEqual('2 pendientes · 1 vencida · 1 hecha', page.summary.text())
+        finally:
+            window.close()
+
+    def test_filter_by_owner_and_copy_the_pending_tasks_for_teams(self):
+        storage = Storage(self.data)
+        self._meeting(storage, 'Daily CRM', '| Migrar el CRM | Luis | viernes |\n| Enviar la propuesta | ana | No indicado |\n'
+                      '| Llamar al cliente | Ana | hoy |\n| Enviar el acta | Bea | Realizado |\n')
+        window = self._tasks_window(date(2026, 12, 3))
+        try:
+            window.side_nav.setCurrentRow(2)
+            page = window.tasks_page
+            self.assertEqual(['Todos los responsables', 'ana', 'Bea', 'Luis'],
+                             [page.owner_combo.itemText(index) for index in range(page.owner_combo.count())])
+
+            page.copy_button.click()
+            self.assertEqual('Tareas pendientes:\n'
+                             'ana: Llamar al cliente (mar 01/12, vencida)\n'
+                             'ana: Enviar la propuesta (mar 08/12, estimada)\n'
+                             'Luis: Migrar el CRM (vie 04/12)\n',
+                             QApplication.clipboard().text())  # done tasks stay out; owners ignore case
+            self.assertEqual('3 tareas copiadas. Pégalas en el chat de Teams.', window.status_label.text())
+
+            page.owner_combo.setCurrentIndex(page.owner_combo.findText('Luis'))
+            self.assertEqual(['Migrar el CRM'], [row[0] for row in self._rows(page)])
+            self.assertEqual('1 pendiente', page.summary.text())
+            page.copy_button.click()
+            self.assertEqual('Tareas pendientes:\nLuis: Migrar el CRM (vie 04/12)\n', QApplication.clipboard().text())
+
+            page.owner_combo.setCurrentIndex(page.owner_combo.findText('Bea'))
+            self.assertFalse(page.copy_button.isEnabled())  # nothing pending to send
+            page.refresh()
+            self.assertEqual('Bea', page.owner_combo.currentText())  # the choice survives a refresh
+        finally:
+            window.close()
+
+    def test_a_task_done_in_the_meeting_says_so_until_reopened(self):
+        storage = Storage(self.data)
+        self._meeting(storage, 'Seguimiento', '| Enviar el acta | Ana | Realizado |\n')
+        window = self._tasks_window(date(2026, 12, 9))
+        try:
+            window.side_nav.setCurrentRow(2)
+            page = window.tasks_page
+            page.hide_done.setChecked(False)
+            self.assertEqual([('Enviar el acta', 'Ana', 'Hecha en la reunión', 'Seguimiento')], self._rows(page))
+            self.assertEqual(Qt.CheckState.Checked, page.table.item(0, 0).checkState())
+            self.assertEqual('0 pendientes · 1 hecha', page.summary.text())
+
+            page.table.item(0, 0).setCheckState(Qt.CheckState.Unchecked)  # it was not really finished
+            self.assertEqual('Vencida · mar 08/12 (estimada)', self._rows(page)[0][2])
+            self.assertEqual('1 pendiente · 1 vencida', page.summary.text())
         finally:
             window.close()
 

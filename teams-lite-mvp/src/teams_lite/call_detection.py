@@ -89,6 +89,11 @@ class CallWatcher:
         self._since: float | None = None
         self._asked = False
 
+    @property
+    def asked(self) -> bool:
+        """Whether this call was already asked about, or recorded."""
+        return self._asked
+
     def update(self, active: Iterable[str], now: float, *, recording: bool) -> str | None:
         """The call app to ask about now, or None."""
         apps = [app for app in CALL_APPS if app in set(active)]
