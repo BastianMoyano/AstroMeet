@@ -88,6 +88,7 @@ from .moments import capture_moment, format_offset, load_moments, moments_for_mi
 from .ocr import load_participants, merge_participants, read_teams_names
 from .sharing import PackageError, export_meeting, import_meeting, read_package, suggest_placement
 from .storage import Storage
+from .tasks_ui import TasksPage
 from .transcription import AudioSource, CapabilityError, export_transcript, transcribe_recordings
 from .updates import UpdateInfo, check_for_update
 from .visual_speakers import append_observation, apply_visual_speakers, load_observations
@@ -1160,6 +1161,8 @@ class MainWindow(QMainWindow):
         scroll.setWidget(content)
         self.recording_page = scroll
         self.preview_page = self._build_preview_page()
+        self.tasks_page = TasksPage(self.store)
+        self.tasks_page.open_meeting.connect(self.open_task_meeting)
         self.admin_page = self._build_admin_page()
         self.mascot_page = self._build_mascot()
 
@@ -1171,6 +1174,7 @@ class MainWindow(QMainWindow):
         for label, icon, page in (
             ("Grabar", "video", self.recording_page),
             ("Biblioteca", "book", self.preview_page),
+            ("Tareas", "list", self.tasks_page),
             ("Organización", "network", self.admin_page),
             ("Mascota", "cat", self.mascot_page),
         ):
@@ -1186,6 +1190,7 @@ class MainWindow(QMainWindow):
         self.section_headers = {
             "Grabar": self.recording_header,
             "Biblioteca": self.preview_page.header,
+            "Tareas": self.tasks_page.header,
             "Organización": self.admin_page.header,
             "Mascota": self.mascot_page.header,
         }
@@ -1564,12 +1569,20 @@ class MainWindow(QMainWindow):
         elif source == "minutes":
             self._set_view("minutes")
 
+    def open_task_meeting(self, meeting_id: str) -> None:
+        """Open the meeting a task came from on its minutes."""
+        self.open_meeting(meeting_id)
+        if self._selected_meeting_id() == meeting_id:
+            self._set_view("minutes")
+
     def _show_section(self, row: int) -> None:
         if row < 0:
             return
         self.pages.setCurrentIndex(row)
         if self.pages.currentWidget() is self.preview_page:
             self.preview_page.refresh()  # screenshots may have been added since the last visit
+        elif self.pages.currentWidget() is self.tasks_page:
+            self.tasks_page.reload_filters()  # minutes, organizations or projects may have changed
 
     def _build_header(self) -> SectionHeader:
         header = SectionHeader("Grabar")

@@ -48,7 +48,7 @@ class AppTests(unittest.TestCase):
                 self.assertIn('abrir AstroMeet', window.mascot.sprite.toolTip())
                 self.assertEqual(
                     [window.side_nav.item(index).text() for index in range(window.side_nav.count())],
-                    ['Grabar', 'Biblioteca', 'Organización', 'Mascota'],
+                    ['Grabar', 'Biblioteca', 'Tareas', 'Organización', 'Mascota'],
                 )
                 self.assertTrue(all(not window.side_nav.item(index).icon().isNull()
                                     for index in range(window.side_nav.count())))
@@ -579,7 +579,7 @@ class MascotUiTests(unittest.TestCase):
 
                 self.assertFalse(page.preview.frame_timer.isActive())  # the section is not on screen yet
                 window.show()
-                window.side_nav.setCurrentRow(3)
+                window.side_nav.setCurrentRow(4)
                 self.assertTrue(page.preview.frame_timer.isActive())
                 page.motion_checkbox.setChecked(False)
                 self.assertFalse(page.preview.frame_timer.isActive())  # a still image, like Astro itself
@@ -601,7 +601,7 @@ class MascotUiTests(unittest.TestCase):
             window = self._window(d)
             try:
                 page = window.mascot_page
-                window.side_nav.setCurrentRow(3)
+                window.side_nav.setCurrentRow(4)
                 self.assertIs(window.pages.currentWidget(), page)
                 self.assertEqual(page.title_input.text(), 'Reunión rápida')
 
@@ -1998,14 +1998,16 @@ class LibraryUiTests(unittest.TestCase):
             window.timer.stop()
             try:
                 labels = [window.side_nav.item(row).text() for row in range(window.side_nav.count())]
-                self.assertEqual(labels, ['Grabar', 'Biblioteca', 'Organización', 'Mascota'])
+                self.assertEqual(labels, ['Grabar', 'Biblioteca', 'Tareas', 'Organización', 'Mascota'])
                 self.assertIs(window.pages.currentWidget(), window.recording_page)
                 self.assertTrue(window.recording_page.isAncestorOf(window.start_button))
 
                 window.side_nav.setCurrentRow(1)
                 self.assertIs(window.pages.currentWidget(), window.preview_page)
-                window.side_nav.setCurrentRow(2)
+                window.side_nav.setCurrentRow(3)
                 self.assertIs(window.pages.currentWidget(), window.admin_page)
+                window.side_nav.setCurrentRow(2)
+                self.assertIs(window.pages.currentWidget(), window.tasks_page)
                 window.side_nav.setCurrentRow(0)
                 self.assertIs(window.pages.currentWidget(), window.recording_page)
             finally:
@@ -2336,6 +2338,8 @@ class RoomRedesignTests(unittest.TestCase):
             'Grabar': ('La sala de comando de Astro', 'Captura, transcribe y convierte tus reuniones en conocimiento.'),
             'Biblioteca': ('La biblioteca de Astro',
                            'Explora reuniones, revisa sus momentos y conversa con la IA desde un mismo lugar.'),
+            'Tareas': ('La pizarra de Astro',
+                       'Las tareas que dejaron tus reuniones, en un solo lugar para marcarlas como hechas.'),
             'Organización': ('La sala de planificación',
                              'Organiza tus reuniones por organización y proyecto, y mantén todo en orden.'),
             'Mascota': ('La habitación de Astro', 'Configura cómo te acompaña Astro durante tus reuniones.'),
@@ -3034,6 +3038,92 @@ class LibrarySearchUiTests(_DataDirUiCase):
             page.go_to_level(0)
             self.assertEqual('', page.search_box.text())
             self.assertIs(page.stack.currentWidget(), page.grid)
+        finally:
+            window.close()
+
+
+class TasksSectionUiTests(_DataDirUiCase):
+    TABLE = '## Tareas\n| Tarea | Responsable | Fecha |\n|---|---|---|\n'
+
+    def _meeting(self, storage, title, rows, **placement):
+        meeting = storage.create_meeting(title, **placement)
+        storage.finish_meeting(meeting)
+        if rows is not None:
+            (self.data / meeting / 'minutes.md').write_text(self.TABLE + rows, encoding='utf-8')
+        return meeting
+
+    @staticmethod
+    def _rows(page):
+        return [tuple(page.table.item(row, column).text() for column in range(1, 5))
+                for row in range(page.table.rowCount())]
+
+    def test_tasks_section_lists_filters_and_marks_tasks_done(self):
+        from teams_lite.tasks import load_done
+        storage = Storage(self.data)
+        zenith = storage.create_organization('Zenith')
+        crm = storage.create_project(zenith, 'CRM')
+        filed = self._meeting(storage, 'Daily CRM',
+                              '| Migrar el CRM | Luis | viernes |\n| Enviar la propuesta | Ana | No indicado |\n',
+                              organization_id=zenith, project_id=crm)
+        self._meeting(storage, 'Suelta', '| Llamar al cliente | Bea | hoy |\n')
+        window = self._window()
+        try:
+            page = window.tasks_page
+            self.assertEqual(['Grabar', 'Biblioteca', 'Tareas', 'Organización', 'Mascota'],
+                             [window.side_nav.item(row).text() for row in range(window.side_nav.count())])
+            window.side_nav.setCurrentRow(2)
+            self.assertIs(window.pages.currentWidget(), page)
+            self.assertEqual([('Llamar al cliente', 'Bea', 'hoy', 'Suelta'),
+                              ('Migrar el CRM', 'Luis', 'viernes', 'Daily CRM'),
+                              ('Enviar la propuesta', 'Ana', 'No indicado', 'Daily CRM')], self._rows(page))
+            self.assertEqual('3 pendientes', page.summary.text())
+
+            self.assertFalse(page.project_combo.isEnabled())  # a project belongs to an organization
+            page.organization_combo.setCurrentIndex(page.organization_combo.findText('Zenith'))
+            page.project_combo.setCurrentIndex(page.project_combo.findText('CRM'))
+            self.assertEqual(['Migrar el CRM', 'Enviar la propuesta'], [row[0] for row in self._rows(page)])
+
+            page.table.item(0, 0).setCheckState(Qt.CheckState.Checked)
+            self.assertEqual(['Enviar la propuesta'], [row[0] for row in self._rows(page)])  # done tasks hide
+            self.assertEqual('1 pendiente · 1 hecha', page.summary.text())
+            self.assertEqual(1, len(load_done(self.data / filed)))
+            page.hide_done.setChecked(False)
+            self.assertEqual([Qt.CheckState.Checked, Qt.CheckState.Unchecked],
+                             [page.table.item(row, 0).checkState() for row in range(page.table.rowCount())])
+        finally:
+            window.close()
+
+        window = self._window()  # the done state survives a restart
+        try:
+            window.side_nav.setCurrentRow(2)
+            self.assertEqual(['Llamar al cliente', 'Enviar la propuesta'],
+                             [row[0] for row in self._rows(window.tasks_page)])
+        finally:
+            window.close()
+
+    def test_activating_a_task_opens_its_meeting_minutes(self):
+        storage = Storage(self.data)
+        meeting = self._meeting(storage, 'Kickoff', '| Revisar el contrato | Ana | lunes |\n')
+        window = self._window()
+        try:
+            window.side_nav.setCurrentRow(2)
+            page = window.tasks_page
+            page.table.itemActivated.emit(page.table.item(0, 1))
+            self.assertEqual(0, window.side_nav.currentRow())
+            self.assertEqual(meeting, window._selected_meeting_id())
+            self.assertIs(window.transcript_stack.currentWidget(), window.minutes_view)
+        finally:
+            window.close()
+
+    def test_without_tasks_the_section_says_where_they_come_from(self):
+        storage = Storage(self.data)
+        self._meeting(storage, 'Sin minuta', None)
+        window = self._window()
+        try:
+            window.side_nav.setCurrentRow(2)
+            page = window.tasks_page
+            self.assertIs(page.stack.currentWidget(), page.empty_state)
+            self.assertIn('minuta', page.empty_state.text())
         finally:
             window.close()
 
