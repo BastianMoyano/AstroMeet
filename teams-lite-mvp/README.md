@@ -128,7 +128,7 @@ While recording, "Marcar momento" (with an optional note) or the global hotkey *
 
 ### Performance notes
 
-- Transcription skips silence (`skip_silence=True`): only stretches with sound reach Parakeet. Each track is mostly silence while the other side talks; on short test meetings this saved 20–30 % of transcription time. Bursts shorter than 0.75 s are ignored because they made the model invent filler words.
+- Transcription skips silence (`skip_silence=True`): only stretches with sound reach Parakeet. Each track is mostly silence while the other side talks; on short test meetings this saved 20–30 % of transcription time. Bursts shorter than 0.75 s are ignored because they made the model invent filler words. Speech longer than one 20-second chunk is cut at its quietest moment in the second half of each chunk, so cuts fall on pauses instead of in the middle of a word.
 - Parakeet loads per transcription (~23 s, ~2.2 GB RAM) and is released afterwards, so the idle app stays around 110 MB.
 - Never declare a font fallback list in the stylesheet (`font-family: "Cascadia Mono", "Consolas"`): it made Qt load its whole font database, +230 MB of RAM and most of the startup time. `mono_font_family()` picks one installed family instead.
 - The recordings list is painted by a delegate instead of one widget per meeting. With 300 meetings, startup went from 7.0 s to 0.6 s together with the font fix below.
@@ -306,7 +306,7 @@ odd/tasks/           implementation logbook and acceptance specs
 - Native device channels are averaged to one mono archival track; this is intentionally not spatial audio.
 - Independent devices can drift. Timestamps are useful alignment hints, not sample-accurate synchronization.
 - Current transcript times are audio-chunk boundaries, not word-level timestamps.
-- Fixed 20-second ASR chunks can split speech at a boundary; VAD is a future improvement.
+- Silence detection is an energy gate, not a neural VAD: loud background noise counts as sound, and speech with no pause for 10–20 s is still cut where it is quietest, which may be mid-word.
 - Remote audio remains physically mixed. Visual attribution labels a 20-second ASR chunk only when one name has dominant overlapping evidence.
 - Construct only one `Storage` instance per data directory while recording; startup recovery is intentionally eager.
 - `Recorder.stop()` waits for device reads and segment finalization. A faulty driver may delay shutdown.
