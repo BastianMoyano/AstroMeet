@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QApplication, QBoxLayout, QTextBrowser
 
 from teams_lite.app import APP_STYLESHEET, COLORS, _MEETING_ROLE, MainWindow
 from teams_lite.config import AppConfig
-from teams_lite.library_ui import THUMBNAIL_ROLE, ExportOptionsDialog, MoveMeetingDialog
+from teams_lite.library_ui import ADMIN_LIST_MIN_HEIGHT, THUMBNAIL_ROLE, ExportOptionsDialog, MoveMeetingDialog
 from teams_lite.chat import conversation_path
 from teams_lite.sharing import export_meeting, read_package
 from teams_lite.moments import load_moments
@@ -64,7 +64,7 @@ class AppTests(unittest.TestCase):
                 self.assertIn('abrir AstroMeet', window.mascot.sprite.toolTip())
                 self.assertEqual(
                     [window.side_nav.item(index).text() for index in range(window.side_nav.count())],
-                    ['Grabar', 'Biblioteca', 'Tareas', 'Organización', 'Mascota'],
+                    ['Grabar', 'Biblioteca', 'Tareas', 'Organización', 'Respaldos', 'Mascota'],
                 )
                 self.assertTrue(all(not window.side_nav.item(index).icon().isNull()
                                     for index in range(window.side_nav.count())))
@@ -713,7 +713,7 @@ class MascotUiTests(unittest.TestCase):
 
                 self.assertFalse(page.preview.frame_timer.isActive())  # the section is not on screen yet
                 window.show()
-                window.side_nav.setCurrentRow(4)
+                window.side_nav.setCurrentRow(5)
                 self.assertTrue(page.preview.frame_timer.isActive())
                 page.motion_checkbox.setChecked(False)
                 self.assertFalse(page.preview.frame_timer.isActive())  # a still image, like Astro itself
@@ -735,7 +735,7 @@ class MascotUiTests(unittest.TestCase):
             window = self._window(d)
             try:
                 page = window.mascot_page
-                window.side_nav.setCurrentRow(4)
+                window.side_nav.setCurrentRow(5)
                 self.assertIs(window.pages.currentWidget(), page)
                 self.assertEqual(page.title_input.text(), 'Reunión rápida')
 
@@ -2270,7 +2270,7 @@ class LibraryUiTests(unittest.TestCase):
             window.timer.stop()
             try:
                 labels = [window.side_nav.item(row).text() for row in range(window.side_nav.count())]
-                self.assertEqual(labels, ['Grabar', 'Biblioteca', 'Tareas', 'Organización', 'Mascota'])
+                self.assertEqual(labels, ['Grabar', 'Biblioteca', 'Tareas', 'Organización', 'Respaldos', 'Mascota'])
                 self.assertIs(window.pages.currentWidget(), window.recording_page)
                 self.assertTrue(window.recording_page.isAncestorOf(window.start_button))
 
@@ -2614,6 +2614,8 @@ class RoomRedesignTests(unittest.TestCase):
                        'Las tareas que dejaron tus reuniones, en un solo lugar para marcarlas como hechas.'),
             'Organización': ('La sala de planificación',
                              'Organiza tus reuniones por organización y proyecto, y mantén todo en orden.'),
+            'Respaldos': ('La bóveda de Astro',
+                          'Copia tus reuniones cada día a otra carpeta y recupéralas en un PC nuevo.'),
             'Mascota': ('La habitación de Astro', 'Configura cómo te acompaña Astro durante tus reuniones.'),
         }
         with tempfile.TemporaryDirectory() as d:
@@ -3335,7 +3337,7 @@ class HoursCardUiTests(_DataDirUiCase):
         window = self._window()
         try:
             card = window.hours_card
-            self.assertIs(card.parent(), window.admin_page)  # under Organización
+            self.assertTrue(window.admin_page.isAncestorOf(card))  # under Organización
             card.today = lambda: date(2026, 12, 4)
             card.period_combo.setCurrentIndex(card.period_combo.findData('semana'))
             self.assertEqual([('Zenith', 'CRM', '1', '1 h 30 min')],
@@ -3359,6 +3361,21 @@ class HoursCardUiTests(_DataDirUiCase):
             window.close()
 
 
+    def test_hours_never_squeeze_the_organizations_and_projects(self):
+        window = self._window()
+        try:
+            window.resize(1280, 680)
+            window.show()
+            window.side_nav.setCurrentRow(3)
+            QApplication.processEvents()
+            admin = window.admin_page
+            for card in (admin.organization_list.parentWidget(), admin.project_list.parentWidget()):
+                self.assertGreaterEqual(card.height(), ADMIN_LIST_MIN_HEIGHT)
+            self.assertTrue(admin.isAncestorOf(window.hours_card))  # below them: the section scrolls
+            self.assertGreater(window.hours_card.height(), 0)
+        finally:
+            window.close()
+
 class BackupCardUiTests(_DataDirUiCase):
     def _card(self, window, folder):
         card = window.backup_card
@@ -3374,7 +3391,8 @@ class BackupCardUiTests(_DataDirUiCase):
         (self.data / meeting / 'minutes.md').write_text('# Minuta', encoding='utf-8')
         window = self._window()
         try:
-            self.assertIs(window.backup_card.parent(), window.admin_page)  # under Organización
+            self.assertFalse(window.admin_page.isAncestorOf(window.backup_card))  # its own section now
+            self.assertTrue(window.backups_page.isAncestorOf(window.backup_card))
             card = self._card(window, self.out)
             self.assertEqual(str(self.out), load_backup_settings(self.data).folder)
             self.assertIn(str(self.out), card.folder_label.text())
@@ -3714,7 +3732,7 @@ class TasksSectionUiTests(_DataDirUiCase):
         window = self._tasks_window(date(2026, 12, 1))
         try:
             page = window.tasks_page
-            self.assertEqual(['Grabar', 'Biblioteca', 'Tareas', 'Organización', 'Mascota'],
+            self.assertEqual(['Grabar', 'Biblioteca', 'Tareas', 'Organización', 'Respaldos', 'Mascota'],
                              [window.side_nav.item(row).text() for row in range(window.side_nav.count())])
             window.side_nav.setCurrentRow(2)
             self.assertIs(window.pages.currentWidget(), page)

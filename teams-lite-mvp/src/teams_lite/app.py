@@ -1325,6 +1325,7 @@ class MainWindow(QMainWindow):
         self.tasks_page.open_meeting.connect(self.open_task_meeting)
         self.tasks_page.copied.connect(lambda message: self._set_status(message, tone="success"))
         self.admin_page = self._build_admin_page()
+        self.backups_page = self._build_backups_page()
         self.mascot_page = self._build_mascot()
 
         self.pages = RoomStack()
@@ -1337,6 +1338,7 @@ class MainWindow(QMainWindow):
             ("Biblioteca", "book", self.preview_page),
             ("Tareas", "list", self.tasks_page),
             ("Organización", "network", self.admin_page),
+            ("Respaldos", "archive", self.backups_page),
             ("Mascota", "cat", self.mascot_page),
         ):
             nav_icon = QIcon()
@@ -1353,6 +1355,7 @@ class MainWindow(QMainWindow):
             "Biblioteca": self.preview_page.header,
             "Tareas": self.tasks_page.header,
             "Organización": self.admin_page.header,
+            "Respaldos": self.backups_header,
             "Mascota": self.mascot_page.header,
         }
 
@@ -1476,10 +1479,21 @@ class MainWindow(QMainWindow):
         })
         page.changed.connect(self._library_changed)
         self.hours_card = HoursCard(self.store, page)
-        page.layout().addWidget(self.hours_card)
+        page.add_card(self.hours_card)
         self.hours_card.status.connect(self._set_status)
+        return page
+
+    def _build_backups_page(self) -> QWidget:
+        """Respaldos: the daily backup without audio, and restoring it on a new PC."""
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(32, 20, 32, 24)
+        layout.setSpacing(14)
+        self.backups_header = SectionHeader("Respaldos")
+        layout.addWidget(self.backups_header)
         self.backup_card = BackupCard(self.store, page)
-        page.layout().addWidget(self.backup_card)
+        layout.addWidget(self.backup_card)
+        layout.addStretch(1)
         self.backup_card.status.connect(self._set_status)
         self.backup_card.restored.connect(self._library_changed)
         return page

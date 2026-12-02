@@ -30,6 +30,9 @@ SECTIONS = {
                "Las tareas que dejaron tus reuniones, en un solo lugar para marcarlas como hechas."),
     "Organización": ("organizacion", "La sala de planificación",
                      "Organiza tus reuniones por organización y proyecto, y mantén todo en orden."),
+    # Respaldos also reuses the planning room's art.
+    "Respaldos": ("organizacion", "La bóveda de Astro",
+                  "Copia tus reuniones cada día a otra carpeta y recupéralas en un PC nuevo."),
     "Mascota": ("mascota", "La habitación de Astro", "Configura cómo te acompaña Astro durante tus reuniones."),
 }
 HEADER_HEIGHT = 150

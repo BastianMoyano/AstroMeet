@@ -23,6 +23,8 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPushButton,
+    QScrollArea,
+    QSizePolicy,
     QSplitter,
     QStackedWidget,
     QStyledItemDelegate,
@@ -40,6 +42,7 @@ VAULT_LABEL = "Cofre de reuniones"
 NO_PROJECT_LABEL = "Sin proyecto"
 THUMBNAIL_ROLE = Qt.ItemDataRole.UserRole + 10
 THUMBNAIL_SIZE = QSize(160, 90)
+ADMIN_LIST_MIN_HEIGHT = 300  # Organizaciones and Proyectos never shrink below this: the section scrolls instead
 TILE_ART = {"vault": "tile_vault.png", "folders": ("tile_folder_planet.png", "tile_folder_star.png")}
 
 
@@ -570,7 +573,7 @@ _FAILED = object()
 
 
 class AdminPage(QWidget):
-    """Creates, renames and deletes organizations and their projects."""
+    """Creates, renames and deletes organizations and their projects; other cards go below them (add_card)."""
 
     changed = Signal()
 
@@ -583,7 +586,23 @@ class AdminPage(QWidget):
         layout.setSpacing(14)
         self.header = SectionHeader("Organización")
         layout.addWidget(self.header)
-        layout.addWidget(self._build_stats_bar())
+        # Below the header everything scrolls, so cards added under the lists never squeeze them.
+        scroll = QScrollArea()
+        scroll.setObjectName("pageScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)  # sideways only if the lists' buttons cannot fit
+        scroll.viewport().setObjectName("pageViewport")  # transparent: the room is painted behind it
+        body = QWidget()
+        body.setObjectName("pageContent")
+        self._body = QVBoxLayout(body)
+        self._body.setContentsMargins(0, 0, 0, 0)
+        self._body.setSpacing(14)
+        scroll.setWidget(body)
+        layout.addWidget(scroll, 1)
+        stats = self._build_stats_bar()
+        # Its counts shrink with the window, as before the section scrolled: never wider than the page.
+        stats.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self._body.addWidget(stats)
         columns = QHBoxLayout()
         columns.setSpacing(16)
         (organization_card, _title, self.organization_list, self.organization_empty,
@@ -597,9 +616,10 @@ class AdminPage(QWidget):
         (project_card, self.project_title, self.project_list, self.project_empty,
          project_buttons) = self._column("Proyectos", "Nuevo", "layers", "empty_projects.png")
         self.new_project_button, self.rename_project_button, self.delete_project_button = project_buttons
-        columns.addWidget(organization_card, 1)
-        columns.addWidget(project_card, 1)
-        layout.addLayout(columns, 1)
+        for card in (organization_card, project_card):
+            card.setMinimumHeight(ADMIN_LIST_MIN_HEIGHT)
+            columns.addWidget(card, 1)
+        self._body.addLayout(columns, 1)
 
         self.organization_list.itemSelectionChanged.connect(self._reload_projects)
         self.project_list.itemSelectionChanged.connect(self._sync_buttons)
@@ -610,6 +630,10 @@ class AdminPage(QWidget):
         self.rename_project_button.clicked.connect(self._rename_project)
         self.delete_project_button.clicked.connect(self._delete_project)
         self.reload()
+
+    def add_card(self, card: QWidget) -> None:
+        """A card below the organizations and projects, such as Horas en reuniones."""
+        self._body.addWidget(card)
 
     # Dialog hooks: plain methods so the flows can be exercised without modal windows.
     def ask_name(self, title: str, label: str, current: str = "") -> str | None:
