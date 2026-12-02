@@ -265,11 +265,32 @@ def meeting_recap(store: Storage, title: str, today: date, *, exclude: str | Non
         return f"La última {name} todavía no tiene minuta."
     pending = [task for task in tasks if not task.done]
     if not pending:
-        return f"La última {name} no dejó tareas pendientes."
-    said = f"La última {name} dejó {_count(len(pending), 'tarea pendiente', 'tareas pendientes')}"
-    overdue = sum(task.is_overdue(today) for task in pending)
-    if overdue:
-        said += ", " + _count(overdue, "vencida", "vencidas")
+        said = f"La última {name} no dejó tareas pendientes."
+    else:
+        said = f"La última {name} dejó {_count(len(pending), 'tarea pendiente', 'tareas pendientes')}"
+        overdue = sum(task.is_overdue(today) for task in pending)
+        if overdue:
+            said += ", " + _count(overdue, "vencida", "vencidas")
+        said += "."
+    return said + _decisions_said(store, last)
+
+
+RECAP_DECISIONS = 3  # the bubble stays readable: the rest are in Tareas > Decisiones
+
+
+def _decisions_said(store: Storage, meeting: dict) -> str:
+    """ " Últimas decisiones: A; B; C y 2 más." from the meeting's minutes, or "" when it has none."""
+    from .decisions import parse_decisions  # decisions.py imports this module
+
+    try:
+        decisions = parse_decisions(load_minutes(store.root / meeting["id"]) or "")
+    except (OSError, UnicodeDecodeError):
+        return ""
+    if not decisions:
+        return ""
+    said = " Últimas decisiones: " + "; ".join(decisions[:RECAP_DECISIONS])
+    if len(decisions) > RECAP_DECISIONS:
+        said += f" y {len(decisions) - RECAP_DECISIONS} más"
     return said + "."
 
 

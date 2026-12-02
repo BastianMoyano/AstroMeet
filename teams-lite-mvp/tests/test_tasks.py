@@ -182,6 +182,19 @@ class TaskStatusTests(unittest.TestCase):
                          meeting_recap(self.store, 'Daily Zenith', today, exclude=current))
 
 
+    def test_the_recap_also_says_the_last_meetings_decisions(self):
+        decisions = '## Decisiones\n- Usar **Azure** para el CRM\n- Migrar en enero\n- Contratar QA\n- Cerrar el piloto\n'
+        tasks = '## Tareas\n| Tarea | Responsable | Fecha |\n|---|---|---|\n| Migrar el CRM | Luis | 15/12/2026 |\n'
+        last = self._meeting('Daily Zenith', decisions + tasks)
+        today = date(2026, 12, 9)
+        self.assertEqual('La última Daily Zenith dejó 1 tarea pendiente. Últimas decisiones: Usar Azure para el CRM; '
+                         'Migrar en enero; Contratar QA y 1 más.', meeting_recap(self.store, 'Daily Zenith', today))
+        set_done(self.store.root / last, task_key('Migrar el CRM', 'Luis'), True)
+        (self.store.root / last / 'minutes.md').write_text('## Decisiones\n- Migrar en enero\n' + tasks, encoding='utf-8')
+        self.assertEqual('La última Daily Zenith no dejó tareas pendientes. Últimas decisiones: Migrar en enero.',
+                         meeting_recap(self.store, 'Daily Zenith', today))
+
+
 class DueDateTests(unittest.TestCase):
     MEETING = date(2026, 12, 1)  # a Tuesday
 

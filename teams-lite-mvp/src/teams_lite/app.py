@@ -59,7 +59,15 @@ from PySide6.QtWidgets import (
 
 from . import __version__
 from .audio import Recorder
-from .call_detection import CallEndWatcher, CallWatcher, active_call_apps, call_end_prompt, call_prompt, microphone_users
+from .call_detection import (
+    CallEndWatcher,
+    CallWatcher,
+    active_call_apps,
+    call_end_prompt,
+    call_prompt,
+    microphone_sessions,
+    microphone_users,
+)
 from .config import AppConfig, default_config_path, load_config
 from .hotkey import (
     MOMENT_HOTKEY_ID,
@@ -1213,7 +1221,10 @@ class MainWindow(QMainWindow):
         if not (settings.ask_on_call or settings.ask_on_call_end or settings.recap_on_call):
             return
         try:
-            active = active_call_apps(microphone_users())
+            # The registry alone misses calls on recent Windows builds: audio sessions and the Teams meeting
+            # window tell too.
+            active = active_call_apps(microphone_users() + microphone_sessions(),
+                                      teams_meeting=bool(teams_meeting_title(self.config.teams_window_title)))
         except Exception as exc:  # noqa: BLE001 - noticing calls is a convenience, never a failure
             print(f"Call detection: {exc}", file=sys.stderr)
             return

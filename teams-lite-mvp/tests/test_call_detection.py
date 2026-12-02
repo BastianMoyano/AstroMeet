@@ -10,6 +10,7 @@ from teams_lite.call_detection import (
     active_call_apps,
     call_end_prompt,
     call_prompt,
+    microphone_sessions,
     microphone_users,
 )
 
@@ -31,6 +32,13 @@ class ActiveCallAppsTests(unittest.TestCase):
 
     def test_browsers_count_for_web_meetings(self):
         self.assertEqual(['Chrome'], active_call_apps([('C:#Program Files#Google#Chrome#Application#chrome.exe', 5, 0)]))
+
+    def test_an_open_teams_meeting_window_counts_as_a_teams_call(self):
+        # Recent Windows builds stopped updating the registry: the meeting window still tells.
+        self.assertEqual(['Teams'], active_call_apps([], teams_meeting=True))
+        self.assertEqual(['Teams', 'Zoom'], active_call_apps([ZOOM], teams_meeting=True))
+        self.assertEqual(['Teams'], active_call_apps([TEAMS], teams_meeting=True))  # once
+        self.assertEqual([], active_call_apps([]))
 
     def test_the_prompt_names_the_app(self):
         self.assertEqual('Parece que estás en una llamada de Teams. ¿Quieres grabar?', call_prompt('Teams'))
@@ -163,6 +171,23 @@ class MicrophoneUsersTests(unittest.TestCase):
             self.assertEqual([], microphone_users())
         with mock.patch.dict(sys.modules, {'winreg': None}):  # import fails as it does off Windows
             self.assertEqual([], microphone_users())
+
+
+class MicrophoneSessionsTests(unittest.TestCase):
+    def test_processes_capturing_now_become_call_app_entries(self):
+        ids = {1: ['C:#Program Files#WindowsApps#MSTeams_25.1_x64__8wekyb3d8bbwe#ms-teams.exe',
+                   'MSTeams_8wekyb3d8bbwe'],
+               2: ['C:#Program Files#obs-studio#bin#64bit#obs64.exe']}
+        with mock.patch('teams_lite.call_detection.os.name', 'nt'),                 mock.patch('teams_lite.call_detection._capturing_process_ids', return_value={1, 2}),                 mock.patch('teams_lite.call_detection._process_app_ids', side_effect=ids.get):
+            entries = microphone_sessions()
+        self.assertEqual(sorted((app_id, 1, 0) for app_ids in ids.values() for app_id in app_ids), sorted(entries))
+        self.assertEqual(['Teams'], active_call_apps(entries))
+
+    def test_off_windows_or_when_windows_audio_fails_there_are_none(self):
+        with mock.patch('teams_lite.call_detection.os.name', 'posix'):
+            self.assertEqual([], microphone_sessions())
+        with mock.patch('teams_lite.call_detection.os.name', 'nt'),                 mock.patch('teams_lite.call_detection._capturing_process_ids', side_effect=OSError('no audio')):
+            self.assertEqual([], microphone_sessions())
 
 
 if __name__ == '__main__':
