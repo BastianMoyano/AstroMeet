@@ -288,7 +288,7 @@ def _decisions_said(store: Storage, meeting: dict) -> str:
         return ""
     if not decisions:
         return ""
-    said = " Últimas decisiones: " + "; ".join(decisions[:RECAP_DECISIONS])
+    said = " Últimas decisiones: " + "; ".join(decision.rstrip(" .") for decision in decisions[:RECAP_DECISIONS])
     if len(decisions) > RECAP_DECISIONS:
         said += f" y {len(decisions) - RECAP_DECISIONS} más"
     return said + "."

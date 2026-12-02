@@ -190,7 +190,7 @@ class TaskStatusTests(unittest.TestCase):
         self.assertEqual('La última Daily Zenith dejó 1 tarea pendiente. Últimas decisiones: Usar Azure para el CRM; '
                          'Migrar en enero; Contratar QA y 1 más.', meeting_recap(self.store, 'Daily Zenith', today))
         set_done(self.store.root / last, task_key('Migrar el CRM', 'Luis'), True)
-        (self.store.root / last / 'minutes.md').write_text('## Decisiones\n- Migrar en enero\n' + tasks, encoding='utf-8')
+        (self.store.root / last / 'minutes.md').write_text('## Decisiones\n- Migrar en enero.\n' + tasks, encoding='utf-8')
         self.assertEqual('La última Daily Zenith no dejó tareas pendientes. Últimas decisiones: Migrar en enero.',
                          meeting_recap(self.store, 'Daily Zenith', today))
 

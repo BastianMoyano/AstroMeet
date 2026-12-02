@@ -140,21 +140,29 @@ def _capturing_process_ids() -> set[int]:
         _call(enumerator, 3, ctypes.c_int(_E_CAPTURE), wintypes.DWORD(_DEVICE_STATE_ACTIVE), _out(devices))
         _call(devices, 3, _out(count))  # IMMDeviceCollection::GetCount
         found: set[int] = set()
+        # A failing microphone (a broken virtual driver, a headset unplugged mid-scan) or session is skipped:
+        # it never hides the call on another microphone.
         for index in range(count.value):
             device, manager, sessions, total = new(), new(), new(), ctypes.c_int()
-            _call(devices, 4, wintypes.UINT(index), _out(device))  # Item
-            _call(device, 3, _out(manager_id), wintypes.DWORD(_CLSCTX_ALL), ctypes.c_void_p(),
-                  _out(manager))  # Activate
-            _call(manager, 5, _out(sessions))  # IAudioSessionManager2::GetSessionEnumerator
-            _call(sessions, 3, _out(total))  # GetCount
+            try:
+                _call(devices, 4, wintypes.UINT(index), _out(device))  # Item
+                _call(device, 3, _out(manager_id), wintypes.DWORD(_CLSCTX_ALL), ctypes.c_void_p(),
+                      _out(manager))  # Activate
+                _call(manager, 5, _out(sessions))  # IAudioSessionManager2::GetSessionEnumerator
+                _call(sessions, 3, _out(total))  # GetCount
+            except OSError:
+                continue
             for number in range(total.value):
                 control, control2, state, pid = new(), new(), ctypes.c_int(), wintypes.DWORD()
-                _call(sessions, 4, ctypes.c_int(number), _out(control))  # GetSession
-                _call(control, 3, _out(state))  # IAudioSessionControl::GetState
-                if state.value != _SESSION_ACTIVE:
+                try:
+                    _call(sessions, 4, ctypes.c_int(number), _out(control))  # GetSession
+                    _call(control, 3, _out(state))  # IAudioSessionControl::GetState
+                    if state.value != _SESSION_ACTIVE:
+                        continue
+                    _call(control, 0, _out(control2_id), _out(control2))  # QueryInterface
+                    _call(control2, 14, _out(pid))  # IAudioSessionControl2::GetProcessId
+                except OSError:
                     continue
-                _call(control, 0, _out(control2_id), _out(control2))  # QueryInterface
-                _call(control2, 14, _out(pid))  # IAudioSessionControl2::GetProcessId
                 if pid.value:
                     found.add(pid.value)
         return found
