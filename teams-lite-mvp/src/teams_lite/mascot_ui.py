@@ -450,7 +450,8 @@ class MascotSettingsPage(QWidget):
         self.ask_on_call_end_checkbox.setChecked(settings.ask_on_call_end)
         self.recap_on_call_checkbox = QCheckBox("Repasar la reunión anterior cuando empieza una llamada")
         self.recap_on_call_checkbox.setToolTip(
-            "Si la reunión de Teams se llama igual que una anterior, Astro dice cuántas tareas dejó pendientes"
+            "Si la reunión de Teams se llama igual que una anterior, Astro dice cuántas tareas dejó pendientes "
+            "y sus últimas decisiones"
         )
         self.recap_on_call_checkbox.setChecked(settings.recap_on_call)
         for checkbox in self._option_checkboxes():

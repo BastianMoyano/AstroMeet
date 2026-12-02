@@ -27,14 +27,18 @@ from teams_lite.updates import UpdateInfo
 from teams_lite.window_capture import TeamsWindowMinimized
 
 _TEAMS_TITLE = mock.patch('teams_lite.app.teams_meeting_title', return_value=None)
+_MICROPHONE_SESSIONS = mock.patch('teams_lite.app.microphone_sessions', return_value=[])
 
 
 def setUpModule():
-    # A Teams meeting open on the machine running the tests must never rename their recordings.
+    # A Teams meeting open on the machine running the tests must never rename their recordings,
+    # and a call in progress there must never make AstroMeet ask about it.
     _TEAMS_TITLE.start()
+    _MICROPHONE_SESSIONS.start()
 
 
 def tearDownModule():
+    _MICROPHONE_SESSIONS.stop()
     _TEAMS_TITLE.stop()
 
 
@@ -3252,6 +3256,28 @@ class CallPromptUiTests(_DataDirUiCase):
 
             window.mascot.record_button.click()
             window.quick_start_recording.assert_called_once_with()
+        finally:
+            window.close()
+
+    def test_asks_when_only_windows_audio_sessions_see_the_call(self):
+        # Recent Windows builds no longer update the registry: Teams there looks idle.
+        window = self._window_in_call([('MSTeams_8wekyb3d8bbwe', 100, 200)])
+        teams = ('C:#Program Files#WindowsApps#MSTeams_8wekyb3d8bbwe#ms-teams.exe', 1, 0)
+        try:
+            with mock.patch('teams_lite.app.microphone_sessions', return_value=[teams]):
+                window._check_for_call()
+                window._check_for_call()
+            self.assertEqual('Parece que estás en una llamada de Teams. ¿Quieres grabar?', window.mascot.bubble.text())
+        finally:
+            window.close()
+
+    def test_asks_when_a_teams_meeting_window_is_open(self):
+        window = self._window_in_call([])
+        try:
+            with mock.patch('teams_lite.app.teams_meeting_title', return_value='Daily Zenith'):
+                window._check_for_call()
+                window._check_for_call()
+            self.assertEqual('Parece que estás en una llamada de Teams. ¿Quieres grabar?', window.mascot.bubble.text())
         finally:
             window.close()
 
