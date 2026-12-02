@@ -1,4 +1,4 @@
-"""The Respaldo card in Organización: daily backup without audio, back up now, restore on a new PC."""
+"""The Respaldo card of the Respaldos section: daily backup without audio, back up now, restore on a new PC."""
 from __future__ import annotations
 
 from dataclasses import replace
