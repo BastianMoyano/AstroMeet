@@ -19,8 +19,8 @@ import sys
 import time
 import urllib.request
 
-RELEASES_API = "https://api.github.com/repos/BastianMoyano/Trans-lite-team/releases/latest"
-DOWNLOAD_PREFIX = "https://github.com/BastianMoyano/Trans-lite-team/releases/download/"
+RELEASES_API = "https://api.github.com/repos/BastianMoyano/AstroMeet/releases/latest"
+DOWNLOAD_PREFIX = "https://github.com/BastianMoyano/AstroMeet/releases/download/"
 INSTALLER_PREFIX = "TeamsLite-Setup-"
 INSTALLING_FILE = "installing.json"
 INSTALL_GRACE_SECONDS = 15 * 60  # a silent install re-checks the 2.4 GB model; give it time before giving up

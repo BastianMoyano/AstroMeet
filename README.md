@@ -31,5 +31,5 @@ Recording and transcription run on your machine, with no GPU, no Node or Electro
 
 ## Get started
 
-- **Download:** the installer for each version is on the [Releases](https://github.com/BastianMoyano/Trans-lite-team/releases) page.
+- **Download:** the installer for each version is on the [Releases](https://github.com/BastianMoyano/AstroMeet/releases) page.
 - **Develop:** the source, requirements, installation, and tests are documented in [`teams-lite-mvp/README.md`](teams-lite-mvp/README.md).
