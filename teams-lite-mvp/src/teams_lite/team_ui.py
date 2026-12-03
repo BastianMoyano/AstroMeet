@@ -85,9 +85,10 @@ class TeamCard(QFrame):
         self.sync_label.setObjectName("sectionMeta")
         self.sync_label.setWordWrap(True)
         layout.addWidget(self.sync_label)
-        caption = QLabel("Organizaciones que comparten sus tareas (las demás quedan privadas)")
-        caption.setObjectName("detailCaption")
-        layout.addWidget(caption)
+        self.organizations_caption = QLabel()
+        self.organizations_caption.setObjectName("detailCaption")
+        self.organizations_caption.setWordWrap(True)
+        layout.addWidget(self.organizations_caption)
         self.organization_list = QListWidget()
         self.organization_list.setObjectName("adminList")  # the dark list of Organización
         self.organization_list.setMaximumHeight(160)
@@ -112,7 +113,13 @@ class TeamCard(QFrame):
         chosen = bool(self.settings.folder)
         self.folder_label.setText(f"Carpeta: {self.settings.folder}" if chosen else NO_FOLDER_TEXT)
         self.leave_button.setEnabled(chosen)
-        self.organization_list.setEnabled(chosen)
+        self.organization_list.setEnabled(chosen)  # there is nowhere to share them until a folder is chosen
+        self.organizations_caption.setText(
+            "Organizaciones que comparten sus tareas (las demás quedan privadas)" if chosen
+            else "Organizaciones que comparten sus tareas. Elige primero la carpeta del equipo, con «Elegir carpeta…».")
+        self.change_button.setObjectName("ghostButton" if chosen else "primaryButton")  # the next step stands out
+        self.change_button.style().unpolish(self.change_button)
+        self.change_button.style().polish(self.change_button)
         self.organization_list.blockSignals(True)
         self.organization_list.clear()
         for organization in self.store.list_organizations():
