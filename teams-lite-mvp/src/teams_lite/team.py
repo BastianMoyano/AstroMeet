@@ -293,6 +293,15 @@ def apply_changes(store: Storage, settings: TeamSettings, members: list[dict]) -
     return result
 
 
+def leave(data_root: str | Path, settings: TeamSettings) -> None:
+    """Stop sharing: remove this install's file (never anyone else's) and forget the folder."""
+    path = _own_file(settings)
+    if path is not None:
+        path.unlink(missing_ok=True)
+    settings.folder = ""
+    save_team_settings(data_root, settings)
+
+
 def sync(store: Storage, settings: TeamSettings, name: str, now: datetime) -> tuple[list[dict], list]:
     """Publish, apply colleagues' changes, and publish again what was applied. Returns (members, applied)."""
     if publish(store, settings, name, now) is None:

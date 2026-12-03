@@ -18,7 +18,7 @@ Objective: colleagues who also use AstroMeet see the tasks the user's minutes gi
 ## Tasks
 - T1 S1, S2, S4, S5 — `team.py` domain: settings, publish, read members, tasks for me, apply colleagues' changes, `sync` — inline — done (RED: ImportError; GREEN: 11 tests, suite 481 OK)
 - T2 S3 — Tareas shows team tasks and routes their actions to the team file; periodic sync — inline — done (RED: 3 UI + 1 domain failing; GREEN: suite 485 OK)
-- T3 S6 — Configuración › Equipo tab — inline — pending
+- T3 S6 — Configuración › Equipo tab — inline — done (RED: KeyError Equipo + ImportError leave; GREEN: suite 487 OK)
 - T4 — README — inline — pending
 
 Route evidence: T2 and T3 depend on T1, so the units are not independent and there are no parallel writers. Risk: item 4 (concurrency: several writers on a synced folder), so an independent verifier runs at the feature's end.
@@ -35,3 +35,7 @@ Route evidence: T2 and T3 depend on T1, so the units are not independent and the
   - publish skips rewriting an unchanged file, so OneDrive uploads nothing.
   - The periodic sync waits while a task is being edited or dragged. An explicit TaskCard.dragging flag replaced QApplication.mouseButtons(), which another test left stuck and made the full suite fail.
   - Mutation check: dropping the edit guard fails its test.
+- L4 (2026-12-03, T3): Equipo sits between Organización and Respaldos.
+  - Dejar de compartir deletes only this PC's file.
+  - No team.json exists until a folder is chosen.
+  - The offscreen screenshot showed a white list with invisible checkboxes. It now uses adminList, and the checkbox style also covers QListWidget::indicator; only this list has checkable items.

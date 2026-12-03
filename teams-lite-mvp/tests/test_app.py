@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import tempfile
@@ -2707,13 +2708,13 @@ class RoomRedesignTests(unittest.TestCase):
                 self.assertEqual('Configuración', window.side_nav.item(3).text())
                 self.assertFalse(window.side_nav.item(3).icon().isNull())
                 self.assertIs(window.pages.currentWidget(), window.settings_page)
-                self.assertEqual(['Organización', 'Respaldos', 'Mascota'], list(window.settings_tabs))
-                self.assertEqual(['Organización', 'Respaldos', 'Mascota'],
+                self.assertEqual(['Organización', 'Equipo', 'Respaldos', 'Mascota'], list(window.settings_tabs))
+                self.assertEqual(['Organización', 'Equipo', 'Respaldos', 'Mascota'],
                                  [button.text() for button in window.settings_tabs.values()])
                 self.assertTrue(window.settings_tabs['Organización'].isChecked())  # opens on the first one
                 self.assertIs(window.settings_stack.currentWidget(), window.admin_page)
                 for name, page in (('Respaldos', window.backups_page), ('Mascota', window.mascot_page),
-                                   ('Organización', window.admin_page)):
+                                   ('Equipo', window.team_page), ('Organización', window.admin_page)):
                     window.settings_tabs[name].click()
                     self.assertIs(window.settings_stack.currentWidget(), page, name)
                     self.assertTrue(window.settings_tabs[name].isChecked())
@@ -2737,6 +2738,8 @@ class RoomRedesignTests(unittest.TestCase):
                        'Las tareas que dejaron tus reuniones, en un solo lugar para marcarlas como hechas.'),
             'Organización': ('La sala de planificación',
                              'Organiza tus reuniones por organización y proyecto, y mantén todo en orden.'),
+            'Equipo': ('La sala del equipo',
+                       'Comparte tareas con tus compañeros que también usan AstroMeet, en una carpeta sincronizada.'),
             'Respaldos': ('La bóveda de Astro',
                           'Copia tus reuniones cada día a otra carpeta y recupéralas en un PC nuevo.'),
             'Mascota': ('La habitación de Astro', 'Configura cómo te acompaña Astro durante tus reuniones.'),
@@ -4695,6 +4698,66 @@ class TeamTasksUiTests(_DataDirUiCase):
             page.organization_combo.setCurrentIndex(page.organization_combo.findText('Del equipo'))
             self.assertIs(page.stack.currentWidget(), page.empty_state)
             self.assertIn('Tu nombre en la transcripción', page.empty_state.text())
+        finally:
+            window.close()
+
+
+
+class TeamSettingsUiTests(_DataDirUiCase):
+    def test_the_team_tab_chooses_the_folder_and_what_is_shared(self):
+        from datetime import datetime, timezone
+        from teams_lite.speakers import save_local_name
+        from teams_lite.team import TEAM_DIR, TEAM_FILE, load_team_settings, publish, save_team_settings
+        storage = Storage(self.data)
+        zenith = storage.create_organization('Zenith')
+        storage.create_organization('Privada')
+        meeting = storage.create_meeting('Daily', organization_id=zenith)
+        storage.finish_meeting(meeting)
+        (self.data / meeting / 'minutes.md').write_text(
+            TasksSectionUiTests.TABLE + '| Migrar el CRM | Ana | 04/12/2026 |\n', encoding='utf-8')
+        colleague = load_team_settings(self.other)
+        colleague.folder = str(self.out)
+        save_team_settings(self.other, colleague)
+        publish(Storage(self.other), colleague, 'Ana', datetime(2026, 12, 3, 10, tzinfo=timezone.utc))
+
+        window = self._window()
+        try:
+            window.show_settings('Equipo')
+            card = window.team_card
+            self.assertTrue(card.isVisibleTo(window))
+            self.assertEqual('Sin carpeta: elige una para compartir tareas con tu equipo.', card.folder_label.text())
+            self.assertFalse(card.organization_list.isEnabled())
+            self.assertFalse(card.leave_button.isEnabled())
+            self.assertIn('Tu nombre en la transcripción', card.name_label.text())
+            self.assertFalse((self.data / TEAM_FILE).exists())  # nothing is kept until a folder is chosen
+
+            card.choose_folder = lambda: str(self.out)
+            card.change_button.click()
+            self.assertEqual(f'Carpeta: {self.out}', card.folder_label.text())
+            self.assertEqual('También en la carpeta: Ana.', card.members_label.text())
+            items = [card.organization_list.item(row) for row in range(card.organization_list.count())]
+            self.assertEqual([('Privada', False), ('Zenith', False)],
+                             [(item.text(), item.checkState() == Qt.CheckState.Checked) for item in items])
+            self.assertEqual(['Del equipo'], [window.tasks_page.organization_combo.itemText(row)
+                                              for row in range(window.tasks_page.organization_combo.count())
+                                              if window.tasks_page.organization_combo.itemText(row) == 'Del equipo'])
+
+            items[1].setCheckState(Qt.CheckState.Checked)
+            settings = load_team_settings(self.data)
+            self.assertEqual([zenith], settings.organizations)
+            mine = self.out / TEAM_DIR / f'{settings.member_id}.json'
+            self.assertEqual(['Migrar el CRM'],
+                             [task['text'] for task in json.loads(mine.read_text(encoding='utf-8'))['tasks']])
+
+            save_local_name(self.data, 'Bastián')
+            window.show_settings('Respaldos')
+            window.show_settings('Equipo')  # coming back reads the name again
+            self.assertIn('«Bastián»', card.name_label.text())
+
+            card.leave_button.click()
+            self.assertFalse(mine.exists())  # colleagues stop seeing this PC's tasks
+            self.assertEqual('', load_team_settings(self.data).folder)
+            self.assertEqual(-1, window.tasks_page.organization_combo.findText('Del equipo'))
         finally:
             window.close()
 

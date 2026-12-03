@@ -10,6 +10,7 @@ from teams_lite.team import (
     TEAM_DIR,
     TEAM_FILE,
     apply_changes,
+    leave,
     load_team_settings,
     publish,
     read_members,
@@ -64,6 +65,15 @@ class TeamSettingsTests(TeamCase):
         self.assertTrue((self.mine / TEAM_FILE).is_file())
         (self.mine / TEAM_FILE).write_text('{roto', encoding='utf-8')
         self.assertEqual('', load_team_settings(self.mine).folder)  # a damaged file starts over
+
+    def test_leaving_the_team_removes_only_this_installs_file(self):
+        settings = self.settings(self.mine)
+        path = publish(self.store, settings, 'Bastián', at(10))
+        other = path.with_name('otro.json')
+        other.write_text('{}', encoding='utf-8')
+        leave(self.mine, settings)
+        self.assertEqual((False, True, ''), (path.exists(), other.exists(), load_team_settings(self.mine).folder))
+        leave(self.mine, settings)  # twice is fine
 
     def test_nothing_is_published_without_a_folder(self):
         self.assertIsNone(publish(self.store, load_team_settings(self.mine), 'Bastián', at(10)))
