@@ -1,0 +1,222 @@
+import json
+import tempfile
+import unittest
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+from teams_lite.storage import Storage
+from teams_lite.tasks import list_tasks
+from teams_lite.team import (
+    TEAM_DIR,
+    TEAM_FILE,
+    apply_changes,
+    load_team_settings,
+    publish,
+    read_members,
+    record_change,
+    save_team_settings,
+    sync,
+    team_tasks,
+)
+
+TABLE = '## Tareas\n| Tarea | Responsable | Fecha |\n|---|---|---|\n'
+TUESDAY = '2026-12-01T15:00:00+00:00'
+
+
+def at(hour, minute=0):
+    return datetime(2026, 12, 3, hour, minute, tzinfo=timezone.utc)
+
+
+class TeamCase(unittest.TestCase):
+    def setUp(self):
+        self._dirs = [tempfile.TemporaryDirectory() for _ in range(3)]
+        self.mine, self.theirs, shared = (Path(d.name) for d in self._dirs)
+        self.shared = shared
+        self.store = Storage(self.mine)
+
+    def tearDown(self):
+        for folder in self._dirs:
+            folder.cleanup()
+
+    def meeting(self, store, title, rows, **placement):
+        meeting = store.create_meeting(title, **placement)
+        store.finish_meeting(meeting)
+        with store._connect() as db:
+            db.execute('UPDATE meetings SET started_utc=? WHERE id=?', (TUESDAY, meeting))
+        (store.root / meeting / 'minutes.md').write_text(TABLE + rows, encoding='utf-8')
+        return meeting
+
+    def settings(self, root, organizations=()):
+        settings = load_team_settings(root)
+        settings.folder = str(self.shared)
+        settings.organizations = list(organizations)
+        save_team_settings(root, settings)
+        return settings
+
+
+class TeamSettingsTests(TeamCase):
+    def test_settings_start_empty_with_a_stable_member_id(self):
+        settings = load_team_settings(self.mine)
+        self.assertEqual('', settings.folder)
+        self.assertEqual([], settings.organizations)
+        self.assertRegex(settings.member_id, r'^[0-9a-f]{32}$')
+        self.assertEqual(settings.member_id, load_team_settings(self.mine).member_id)  # kept on first load
+        self.assertTrue((self.mine / TEAM_FILE).is_file())
+        (self.mine / TEAM_FILE).write_text('{roto', encoding='utf-8')
+        self.assertEqual('', load_team_settings(self.mine).folder)  # a damaged file starts over
+
+    def test_nothing_is_published_without_a_folder(self):
+        self.assertIsNone(publish(self.store, load_team_settings(self.mine), 'Bastián', at(10)))
+
+
+class PublishTests(TeamCase):
+    def test_only_the_chosen_organizations_are_published_in_this_installs_own_file(self):
+        zenith = self.store.create_organization('Zenith')
+        crm = self.store.create_project(zenith, 'CRM')
+        private = self.store.create_organization('Privada')
+        self.meeting(self.store, 'Daily CRM', '| Migrar el CRM | Ana | 04/12/2026 |\n',
+                     organization_id=zenith, project_id=crm)
+        self.meeting(self.store, 'Secreta', '| Revisar sueldos | Ana | 04/12/2026 |\n', organization_id=private)
+        self.meeting(self.store, 'En el Cofre', '| Llamar | Ana | 04/12/2026 |\n')
+        settings = self.settings(self.mine, [zenith])
+
+        path = publish(self.store, settings, 'Bastián', at(10))
+        self.assertEqual(self.shared / TEAM_DIR / f'{settings.member_id}.json', path)
+        data = json.loads(path.read_text(encoding='utf-8'))
+        self.assertEqual((1, settings.member_id, 'Bastián'), (data['version'], data['member'], data['name']))
+        [task] = data['tasks']
+        self.assertEqual({'text': 'Migrar el CRM', 'owner': 'Ana', 'due': '2026-12-04', 'due_estimated': False,
+                          'priority': 'normal', 'state': 'pending', 'solution': '', 'description': '',
+                          'meeting': 'Daily CRM', 'meeting_day': '2026-12-01', 'place': 'Zenith › CRM',
+                          'changed': '2026-12-03T10:00:00+00:00'},
+                         {name: value for name, value in task.items() if name != 'id'})
+        local = list_tasks(self.store)
+        migrar = next(item for item in local if item.text == 'Migrar el CRM')
+        self.assertEqual(f'{settings.member_id}/{migrar.meeting_id}/{migrar.key}', task['id'])
+        self.assertEqual({}, data['changes'])
+        self.assertEqual([path.name], [p.name for p in (self.shared / TEAM_DIR).iterdir()])  # no temporary left
+
+    def test_a_task_keeps_when_it_last_changed_until_it_changes_again(self):
+        from teams_lite.tasks import set_state
+        zenith = self.store.create_organization('Zenith')
+        meeting = self.meeting(self.store, 'Daily', '| Migrar el CRM | Ana | 04/12/2026 |\n', organization_id=zenith)
+        settings = self.settings(self.mine, [zenith])
+
+        def changed(now):
+            path = publish(self.store, settings, 'Bastián', now)
+            return json.loads(path.read_text(encoding='utf-8'))['tasks'][0]['changed']
+
+        self.assertEqual('2026-12-03T10:00:00+00:00', changed(at(10)))
+        self.assertEqual('2026-12-03T10:00:00+00:00', changed(at(11)))  # nothing changed
+        key = list_tasks(self.store)[0].key
+        set_state(self.store.root / meeting, key, 'progress')
+        self.assertEqual('2026-12-03T12:00:00+00:00', changed(at(12)))
+
+
+class ColleagueTests(TeamCase):
+    """Bastián shares Zenith; Ana's AstroMeet, with its own data folder, sees and marks her tasks."""
+
+    def setUp(self):
+        super().setUp()
+        self.zenith = self.store.create_organization('Zenith')
+        self.meeting(self.store, 'Daily CRM', '| Migrar el CRM | Ana | 04/12/2026 |\n'
+                                              '| Llamar al cliente | Luis | 04/12/2026 |\n'
+                                              '| Enviar el acta | ana  | 07/12/2026 |\n',
+                     organization_id=self.zenith)
+        self.bastian = self.settings(self.mine, [self.zenith])
+        publish(self.store, self.bastian, 'Bastián', at(10))
+        self.ana_store = Storage(self.theirs)
+        self.ana = self.settings(self.theirs)
+
+    def ana_tasks(self, name='Ana'):
+        return team_tasks(read_members(self.ana), self.ana, name)
+
+    def test_a_colleague_sees_only_the_shared_tasks_she_owns(self):
+        tasks = self.ana_tasks('ÁNA')  # names match like people: case, accents and spacing aside
+        self.assertEqual(['Migrar el CRM', 'Enviar el acta'], [task.text for task in tasks])
+        task = tasks[0]
+        self.assertEqual(('Bastián', 'Zenith', 'Daily CRM'), (task.team_from, task.team_place, task.title))
+        self.assertTrue(task.team_id.startswith(self.bastian.member_id + '/'))
+        self.assertEqual((date(2026, 12, 4), 'pending', False), (task.due_date, task.state, task.done))
+        self.assertEqual([], self.ana_tasks(''))  # no name set: nothing is hers
+        self.assertEqual([], team_tasks(read_members(self.bastian), self.bastian, 'Ana'))  # never your own file
+
+    def test_her_change_shows_at_once_for_her_and_reaches_the_owner_once(self):
+        task = self.ana_tasks()[0]
+        record_change(self.theirs, self.ana, task, state='done', solution='Migrado con el script', now=at(11))
+        self.assertEqual({task.team_id: {'state': 'done', 'solution': 'Migrado con el script',
+                                        'at': '2026-12-03T11:00:00+00:00'}},
+                         load_team_settings(self.theirs).changes)
+        publish(self.ana_store, self.ana, 'Ana', at(11))
+        mine = self.ana_tasks()[0]
+        self.assertEqual((True, 'Migrado con el script', date(2026, 12, 3)), (mine.done, mine.solution, mine.done_on))
+
+        applied = apply_changes(self.store, self.bastian, read_members(self.bastian))
+        self.assertEqual([('Ana', 'Migrar el CRM', 'done')], applied)
+        local = next(item for item in list_tasks(self.store) if item.text == 'Migrar el CRM')
+        self.assertEqual((True, 'Migrado con el script', date(2026, 12, 3)), (local.done, local.solution, local.done_on))
+        self.assertEqual([], apply_changes(self.store, self.bastian, read_members(self.bastian)))  # only once
+
+    def test_the_latest_change_wins(self):
+        from teams_lite.tasks import set_state
+        task = self.ana_tasks()[0]
+        record_change(self.theirs, self.ana, task, state='progress', solution='', now=at(11))
+        publish(self.ana_store, self.ana, 'Ana', at(11))
+        meeting_dir = self.store.root / task.team_id.split('/')[1]
+        set_state(meeting_dir, task.key, 'blocked')  # the owner moved it after her change reached his folder
+        publish(self.store, self.bastian, 'Bastián', at(12))
+        self.assertEqual([], apply_changes(self.store, self.bastian, read_members(self.bastian)))  # hers is older
+        self.assertEqual('blocked', self.ana_tasks()[0].state)  # and she sees his newer one
+
+        record_change(self.theirs, self.ana, self.ana_tasks()[0], state='done', solution='', now=at(13))
+        publish(self.ana_store, self.ana, 'Ana', at(13))
+        self.assertEqual([('Ana', 'Migrar el CRM', 'done')],
+                         apply_changes(self.store, self.bastian, read_members(self.bastian)))
+
+    def test_a_newer_change_made_while_the_owner_applied_hers_still_wins(self):
+        record_change(self.theirs, self.ana, self.ana_tasks()[0], state='done', solution='', now=at(11))
+        publish(self.ana_store, self.ana, 'Ana', at(11))
+        apply_changes(self.store, self.bastian, read_members(self.bastian))
+        path = publish(self.store, self.bastian, 'Bastián', at(11, 5))
+        [published] = [task for task in json.loads(path.read_text(encoding='utf-8'))['tasks']
+                       if task['text'] == 'Migrar el CRM']
+        self.assertEqual(('done', '2026-12-03T11:00:00+00:00'), (published['state'], published['changed']))
+
+        record_change(self.theirs, self.ana, self.ana_tasks()[0], state='progress', solution='', now=at(11, 3))
+        publish(self.ana_store, self.ana, 'Ana', at(11, 3))
+        self.assertEqual([('Ana', 'Migrar el CRM', 'progress')],
+                         apply_changes(self.store, self.bastian, read_members(self.bastian)))
+
+    def test_only_the_owner_of_a_task_can_change_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            luis_root = Path(folder)
+            luis = self.settings(luis_root)
+            record_change(luis_root, luis, self.ana_tasks()[0], state='done', solution='', now=at(11))
+            publish(Storage(luis_root), luis, 'Luis', at(11))
+            self.assertEqual([], apply_changes(self.store, self.bastian, read_members(self.bastian)))
+            self.assertEqual('pending', self.ana_tasks()[0].column)  # nor does she
+
+    def test_sync_publishes_applies_and_publishes_what_it_applied(self):
+        record_change(self.theirs, self.ana, self.ana_tasks()[0], state='done', solution='', now=at(11))
+        publish(self.ana_store, self.ana, 'Ana', at(11))
+        members, applied = sync(self.store, self.bastian, 'Bastián', at(12))
+        self.assertEqual((['Ana'], [('Ana', 'Migrar el CRM', 'done')]), ([m['name'] for m in members], applied))
+        published = json.loads((self.shared / TEAM_DIR / f'{self.bastian.member_id}.json').read_text(encoding='utf-8'))
+        self.assertEqual('done', published['tasks'][0]['state'])
+        with tempfile.TemporaryDirectory() as folder:
+            settings = load_team_settings(Path(folder))
+            self.assertEqual(([], []), sync(Storage(Path(folder)), settings, 'X', at(12)))  # no folder chosen
+
+    def test_unreadable_or_foreign_files_are_skipped(self):
+        folder = self.shared / TEAM_DIR
+        (folder / 'medio.json').write_text('{"version": 1, "tasks": [', encoding='utf-8')  # still syncing
+        (folder / 'otro.json').write_text('{"version": 9, "member": "x", "name": "X", "tasks": []}',
+                                          encoding='utf-8')
+        (folder / 'lista.json').write_text('[]', encoding='utf-8')
+        (folder / 'notas.txt').write_text('hola', encoding='utf-8')
+        self.assertEqual(['Bastián'], [member['name'] for member in read_members(self.ana)])
+        self.assertEqual(2, len(self.ana_tasks()))
+
+
+if __name__ == '__main__':
+    unittest.main()

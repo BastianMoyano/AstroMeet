@@ -75,6 +75,9 @@ class MeetingTask:
     manual: bool = False  # added by hand: meeting_id is MANUAL_DIR, meeting_day the day it was added
     organization_id: str | None = None  # a task added by hand is filed here; a meeting's task, with its meeting
     project_id: str | None = None
+    team_id: str = ""  # a colleague's shared task (team.py): its id in their file; empty for this PC's tasks
+    team_from: str = ""  # who shared it
+    team_place: str = ""  # its Organización › Proyecto on their PC
 
     @property
     def place_key(self) -> str:

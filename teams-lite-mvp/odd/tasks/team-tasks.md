@@ -1,0 +1,32 @@
+# Team tasks: colleagues mark the tasks they own through a shared folder
+
+Objective: colleagues who also use AstroMeet see the tasks the user's minutes give them and mark them. Branch `feat/team-tasks` from `main` (0.16.0). Delivery: stacked PRs, one per unit. Tests: `python -m unittest` (offscreen Qt), from `teams-lite-mvp` with `PYTHONPATH=src`.
+
+## Specs
+- S1 Shared folder, one file per person: "Si tus compañeros también usan AstroMeet: una carpeta compartida del equipo. Cada AstroMeet escribe solo su propio archivo de estados en una carpeta de SharePoint sincronizada, y lee los de los demás." Each install writes only `astromeet-equipo/<member id>.json` in the chosen folder. The write is atomic and never touches another member's file. Unreadable or half-synced files are skipped.
+- S2 What is shared: "eliges la carpeta compartida (…) y qué organizaciones comparten sus tareas (las demás quedan privadas)". The file holds the person's name (*Tu nombre en la transcripción*), the tasks of the chosen organizations (text, owner, date, priority, state, solution, meeting, place) and the changes the person made to colleagues' tasks.
+- S3 Colleagues see and mark theirs: "Tus compañeros ven lo suyo: su AstroMeet muestra en Tareas las tareas compartidas cuyo responsable es él (marcadas «Del equipo · de Bastián») y puede marcarlas hechas, moverlas de columna y escribir la solución; eso va a su propio archivo."
+- S4 The owner gets the changes: "Tu AstroMeet recibe los cambios: lee esos archivos y aplica el estado a tus tareas; si dos personas cambian lo mismo, gana el último cambio."
+- S5 Names must match: "el «Tu nombre» de cada compañero tiene que coincidir con cómo lo nombran las minutas (Personas… ayuda a unificarlo)." Owners match like people do (`person_key`). Without a name set, nothing is received, and Configuración says why.
+- S6 Setup: "Nueva pestaña Configuración › Equipo". The tab chooses the folder and the shared organizations, and says what is shared and who else is in the folder.
+- Assumptions:
+  - Colleagues can change only state (column, done) and solution. Owner, priority and description stay with the owner.
+  - Team tasks have no *Ver minuta*, because the minutes are on the owner's PC.
+  - They show with the organization filter on *Todas* or *Del equipo*.
+  - Sync runs when Tareas refreshes and every minute while AstroMeet is open.
+
+## Tasks
+- T1 S1, S2, S4, S5 — `team.py` domain: settings, publish, read members, tasks for me, apply colleagues' changes, `sync` — inline — done (RED: ImportError; GREEN: 11 tests, suite 481 OK)
+- T2 S3 — Tareas shows team tasks and routes their actions to the team file; periodic sync — inline — pending
+- T3 S6 — Configuración › Equipo tab — inline — pending
+- T4 — README — inline — pending
+
+Route evidence: T2 and T3 depend on T1, so the units are not independent and there are no parallel writers. Risk: item 4 (concurrency: several writers on a synced folder), so an independent verifier runs at the feature's end.
+
+## Log
+- L1 (2026-12-03, user): "me gusta la 4" — about: "Si tus compañeros también usan AstroMeet: una carpeta compartida del equipo. Cada AstroMeet escribe solo su propio archivo de estados en una carpeta de SharePoint sincronizada, y lee los de los demás. Nunca hay conflictos porque nadie escribe el archivo de otro. Sigue siendo local, sin servidor ni Azure, y cada uno marca sus tareas desde su app." Then, to the detailed design: "si avanza".
+- L2 (2026-12-03, T1): two gaps fixed while designing the tests.
+  - Race: after applying a colleague's change, the owner publishes the time of that change, not the time of the publish. Otherwise a newer change made in between would lose.
+  - Authorship: only changes from the file of the person the task names count, for the owner and for colleagues alike.
+  - A stored change carries no `by`; its author comes from the file it is in.
+  - Mutation check: reverting the race fix fails its test.
