@@ -175,9 +175,13 @@ def teams_table(tasks: list[MeetingTask], names: dict[str, str], today: date) ->
 
 
 def _clipboard_table(text: str, table: str) -> None:
-    """Put the table on the clipboard, with the plain lines for apps that cannot paste HTML."""
+    """Put the table on the clipboard, with the plain lines for apps that cannot paste HTML.
+
+    Chromium, and so Teams, ignores clipboard HTML that has no <html> tag and pastes the plain lines instead.
+    Qt copies the HTML as given, so it goes as a whole page with the fragment marked, as browsers copy it.
+    """
     data = QMimeData()
-    data.setHtml(table)
+    data.setHtml(f"<html><body><!--StartFragment-->{table}<!--EndFragment--></body></html>")
     data.setText(text)
     QApplication.clipboard().setMimeData(data)
 
