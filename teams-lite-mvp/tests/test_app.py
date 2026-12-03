@@ -4156,6 +4156,9 @@ class TasksSectionUiTests(_DataDirUiCase):
                               ['Migrar el CRM', 'Luis', 'vie 04/12', 'Media', 'En progreso', 'Daily CRM']],
                              self._table(mime.html()))  # by owner, then date; done ones left out
             self.assertNotIn('<b>&</b>', mime.html())  # the task's text is never read as HTML
+            # Chromium (Teams) drops clipboard HTML without an <html> tag and pastes the plain lines instead
+            self.assertRegex(mime.html(), r'^<html><body><!--StartFragment--><table .*</table><!--EndFragment-->'
+                                          r'</body></html>$')
             self.assertTrue(mime.text().startswith('Tareas pendientes:\nAna: Llamar al cliente'))  # plain too
             self.assertEqual('3 tareas copiadas. Pégalas en el chat de Teams.', window.status_label.text())
 
