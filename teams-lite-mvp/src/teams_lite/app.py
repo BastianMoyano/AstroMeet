@@ -1521,6 +1521,7 @@ class MainWindow(QMainWindow):
         self.tasks_page = TasksPage(self.store)
         self.tasks_page.open_meeting.connect(self.open_task_meeting)
         self.tasks_page.copied.connect(lambda message: self._set_status(message, tone="success"))
+        self.tasks_page.astro_says.connect(self._say_about_task)
         self.admin_page = self._build_admin_page()
         self.backups_page = self._build_backups_page()
         self.mascot_page = self._build_mascot()
@@ -1734,6 +1735,13 @@ class MainWindow(QMainWindow):
         self.mascot_page.set_sprite_problems(problems, any(a.source != "placeholder" for a in animations.values()))
         self.mascot_page.preview.show_animation(settings.character.capitalize(), animations[AstroState.IDLE])
         self._mascot_character = settings.character
+
+    def _say_about_task(self, text: str) -> None:
+        """«Que lo diga Astro» in Tareas: in Astro's bubble, or in the status line while Astro is hidden."""
+        if self.mascot_page.settings().enabled:
+            self._astro_safely(self.mascot.say, text)
+        else:
+            self._set_status(text)
 
     def _astro_safely(self, action, *args, **kwargs) -> None:
         """Astro only mirrors what happened: a failure in it must never affect recording."""

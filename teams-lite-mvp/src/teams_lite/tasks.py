@@ -524,6 +524,55 @@ def _decisions_said(store: Storage, meeting: dict) -> str:
     return said + "."
 
 
+_SHORT_WEEKDAYS = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
+
+
+def task_context(task: MeetingTask, tasks: list[MeetingTask], today: date) -> list[str]:
+    """What Astro says about a task, worked out here from `tasks` (no AI): how soon it is due or how late,
+    how much else its owner and its meeting have pending, and what is missing (an owner, a solution)."""
+    if task.done:
+        if task.completed_in_meeting:
+            said = ["Se hizo en la reunión."]
+        else:
+            day = task.done_on or today
+            said = [f"Terminada el {_SHORT_WEEKDAYS[day.weekday()]} {day:%d/%m}"
+                    + (f"/{day:%Y}" if day.year != today.year else "") + "."]
+        if not task.solution:
+            said.append("Falta anotar cómo se resolvió.")
+        return said
+    days = (task.due_date - today).days
+    if days < 0:
+        when = "Venció ayer." if days == -1 else f"Venció hace {-days} días."
+    elif days == 0:
+        when = "Vence hoy."
+    elif days == 1:
+        when = "Vence mañana."
+    else:
+        when = f"Vence en {days} días."
+    if task.due_estimated:
+        when = when[:-1] + " (fecha estimada)."
+    said = [when]
+    others = [other for other in tasks
+              if not other.done and (other.meeting_id, other.key) != (task.meeting_id, task.key)]
+    if not task.owner:
+        said.append("No tiene responsable: elige uno arriba.")
+    else:
+        mine = [other for other in others if person_key(other.owner) == person_key(task.owner)]
+        late = sum(other.is_overdue(today) for other in mine)
+        if mine:
+            said.append(f"{task.owner} tiene {_count(len(mine), 'pendiente más', 'pendientes más')}"
+                        + (f", {_count(late, 'vencida', 'vencidas')}" if late else "") + ".")
+        else:
+            said.append(f"Es la única pendiente de {task.owner}.")
+    if not task.manual:
+        meeting = sum(other.meeting_id == task.meeting_id and not other.manual for other in others)
+        said.append(f"Su reunión dejó {_count(meeting, 'pendiente más', 'pendientes más')}." if meeting
+                    else "Es lo único que su reunión dejó pendiente.")
+    if task.state == "blocked" and not task.description:
+        said.append("Está bloqueada: anota en la descripción qué la frena.")
+    return said
+
+
 NOTICE_OWNERS = 3  # Astro's bubble stays readable: the rest are counted
 
 
