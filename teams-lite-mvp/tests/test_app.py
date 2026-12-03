@@ -4223,6 +4223,25 @@ class TasksSectionUiTests(_DataDirUiCase):
         finally:
             window.close()
 
+    def test_the_people_dialog_is_dark_like_the_app(self):
+        from PySide6.QtGui import QColor
+        window = self._tasks_window(date(2026, 12, 1))
+        try:
+            window.side_nav.setCurrentRow(2)
+            window.tasks_page.people_button.click()
+            dialog = window.tasks_page.people_dialog
+            self.application.processEvents()
+            image = dialog.grab().toImage()
+            # Its light labels need a dark background, and so do its lists (they were white).
+            corner = QColor(image.pixel(4, image.height() - 4))
+            lists = dialog.spelling_list.mapTo(dialog, dialog.spelling_list.rect().center())
+            inside = QColor(image.pixel(lists.x(), lists.y()))
+            self.assertLess(corner.lightness(), 60, corner.name())
+            self.assertLess(inside.lightness(), 60, inside.name())
+            dialog.close()
+        finally:
+            window.close()
+
     def test_people_gather_spellings_under_one_name(self):
         import json
         from teams_lite.people import load_people
