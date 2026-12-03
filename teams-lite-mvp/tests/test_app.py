@@ -4108,6 +4108,42 @@ class TasksSectionUiTests(_DataDirUiCase):
         finally:
             window.close()
 
+    def test_copy_what_was_solved_for_teams(self):
+        from teams_lite.tasks import set_done, set_solution, task_key
+        storage = Storage(self.data)
+        meeting = self._meeting(storage, 'Daily CRM', '| Migrar el CRM | Luis | viernes |\n'
+                                '| Enviar la propuesta | Ana | lunes |\n| Llamar al cliente | Ana | hoy |\n'
+                                '| Revisar el contrato | Bea | hoy |\n')
+        folder = self.data / meeting
+        set_done(folder, task_key('Migrar el CRM', 'Luis'), True, on=date(2026, 12, 7))
+        set_solution(folder, task_key('Migrar el CRM', 'Luis'), 'Migrado con el script.')
+        set_done(folder, task_key('Enviar la propuesta', 'Ana'), True, on=date(2026, 12, 4))
+        set_done(folder, task_key('Llamar al cliente', 'Ana'), True, on=date(2026, 11, 2))  # long ago
+        window = self._tasks_window(date(2026, 12, 9))
+        try:
+            window.side_nav.setCurrentRow(2)
+            page = window.tasks_page
+            page.copy_solved_button.click()  # what Hechas shows: the last 7 days
+            self.assertEqual('Tareas resueltas (últimos 7 días):\n'
+                             'Ana: Enviar la propuesta (vie 04/12)\n'
+                             'Luis: Migrar el CRM (lun 07/12). Solución: Migrado con el script.\n',
+                             QApplication.clipboard().text())
+            self.assertEqual('2 tareas resueltas copiadas. Pégalas en el chat de Teams.', window.status_label.text())
+
+            done = page.columns['done'].range_combo
+            done.setCurrentIndex(done.findText('Todas'))
+            page.copy_solved_button.click()
+            self.assertEqual('Tareas resueltas:\n'
+                             'Ana: Llamar al cliente (lun 02/11)\n'
+                             'Ana: Enviar la propuesta (vie 04/12)\n'
+                             'Luis: Migrar el CRM (lun 07/12). Solución: Migrado con el script.\n',
+                             QApplication.clipboard().text())
+
+            page.owner_combo.setCurrentIndex(page.owner_combo.findText('Bea'))
+            self.assertFalse(page.copy_solved_button.isEnabled())  # nothing solved to send
+        finally:
+            window.close()
+
     def test_decisions_are_context_cards_with_their_own_panel_and_the_section_exports(self):
         from PySide6.QtWidgets import QCheckBox
         storage = Storage(self.data)

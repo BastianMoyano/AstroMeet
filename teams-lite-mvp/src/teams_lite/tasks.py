@@ -30,6 +30,7 @@ TASKS_FILE = "tasks.json"
 BOARD_STATES = ("pending", "progress", "blocked", "done")
 # Most urgent first: each column lists Alta, then Media (the default, never written down), then Baja.
 PRIORITIES = ("high", "normal", "low")
+PRIORITY_NAMES = {"high": "Alta", "normal": "Media", "low": "Baja"}
 DEFAULT_BUSINESS_DAYS = 5
 MANUAL_DIR = "manual-tasks"  # meeting folders always start with their date, so it never names a meeting
 MANUAL_FILE = "added.json"

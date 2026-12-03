@@ -14,7 +14,7 @@ import re
 from .minutes import load_minutes
 from .search import normalize
 from .storage import ANY, Storage
-from .tasks import _HEADING, _TABLE_RULE, MeetingTask, meeting_day
+from .tasks import _HEADING, _TABLE_RULE, PRIORITY_NAMES, MeetingTask, meeting_day
 
 _ITEM = re.compile(r"^(?:[-*+]|\d+[.)])\s+(?P<text>.+)$")
 _MARKS = re.compile(r"\*\*|__|`|(?<!\w)[*_](?=\S)|(?<=\S)[*_](?!\w)")
@@ -97,14 +97,16 @@ def section_csv(tasks: list[MeetingTask], decisions: list[MeetingDecision], toda
     """Tasks, then decisions, as CSV for Excel in Spanish: ";" between columns (save it with a UTF-8 BOM)."""
     out = io.StringIO()
     writer = csv.writer(out, delimiter=";", lineterminator="\r\n")
+    # Columns added later go last, so a sheet built on the earlier ones keeps working.
     writer.writerow(["Tipo", "Descripción", "Responsable", "Fecha", "Estado", "Reunión", "Fecha de la reunión",
-                     "Lugar"])
+                     "Lugar", "Prioridad", "Detalle", "Solución"])
     for task in tasks:
         day = f"{task.meeting_day:%d/%m/%Y}" if task.meeting_day else ""
         writer.writerow(["Tarea", task.text, task.owner, _task_due(task), _task_state(task, today), task.title, day,
-                         places.get(task.place_key, "")])
+                         places.get(task.place_key, ""), PRIORITY_NAMES[task.priority], task.description,
+                         task.solution])
     for decision in decisions:
         day = f"{decision.day:%d/%m/%Y}"
         writer.writerow(["Decisión", decision.text, "", day, "", decision.title, day,
-                         places.get(decision.meeting_id, "")])
+                         places.get(decision.meeting_id, ""), "", "", ""])
     return out.getvalue()

@@ -39,7 +39,7 @@ from .people import load_people, person_key
 from .people_ui import PeopleDialog
 from .room import EmptyState, SectionHeader
 from .storage import ANY, Storage
-from .tasks import (BOARD_STATES, DEFAULT_BUSINESS_DAYS, MANUAL_DIR, PRIORITIES, MeetingTask, add_business_days,
+from .tasks import (BOARD_STATES, DEFAULT_BUSINESS_DAYS, MANUAL_DIR, PRIORITIES, PRIORITY_NAMES, MeetingTask, add_business_days,
                     add_manual_task, delete_manual_task, list_tasks, set_description, set_done, set_owner, set_priority,
                     set_solution, set_state)
 
@@ -48,7 +48,6 @@ _NONE = "__none__"
 TASK_MIME = "application/x-astromeet-task"  # "<meeting id>\x1f<task key>", dragged between columns
 COLUMN_TITLES = {"pending": "Pendientes", "progress": "En progreso", "blocked": "Bloqueadas", "done": "Hechas"}
 STATE_NAMES = {"pending": "Pendiente", "progress": "En progreso", "blocked": "Bloqueada", "done": "Hecha"}
-PRIORITY_NAMES = {"high": "Alta", "normal": "Media", "low": "Baja"}
 COLUMN_ICONS = {"pending": ("list", "#B9A4FF"), "progress": ("play", "#7DB7FF"), "blocked": ("alert", "#F87171"),
                 "done": ("check", "#63D69A")}
 OVERDUE_COLOR = "#F87171"  # the app's danger color
@@ -78,6 +77,25 @@ def due_label(task: MeetingTask, today: date) -> str:
 
 
 owner_key = person_key  # owners match like people: ignoring case, accents and spacing
+
+
+def solved_message(tasks: list[MeetingTask], today: date, period: str) -> str:
+    """The done tasks as plain lines to paste in a Teams chat, by owner and then by the day they were finished,
+    each with its solution. `period` says which ones, as "últimos 7 días"; empty for all of them."""
+    names: dict[str, str] = {}
+    for task in tasks:
+        names.setdefault(owner_key(task.owner), task.owner or "Sin responsable")
+    solved = sorted((task for task in tasks if task.done),
+                    key=lambda task: (owner_key(task.owner), task.done_on or date.min))
+    lines = [f"Tareas resueltas ({period}):" if period else "Tareas resueltas:"]
+    for task in solved:
+        line = f"{names[owner_key(task.owner)]}: {task.text}"
+        if task.done_on is not None:
+            line += f" ({_short_day(task.done_on, today)})"
+        if task.solution:
+            line += f". Solución: {' '.join(task.solution.split())}"
+        lines.append(line)
+    return "\n".join(lines) + "\n"
 
 
 def teams_message(tasks: list[MeetingTask], today: date) -> str:
@@ -727,6 +745,7 @@ class TasksPage(QWidget):
         self.project_combo.currentIndexChanged.connect(lambda _index: self.refresh())
         self.owner_combo.currentIndexChanged.connect(lambda _index: self.refresh())
         self.copy_button.clicked.connect(self.copy_for_teams)
+        self.copy_solved_button.clicked.connect(self.copy_solved)
         self.add_button.clicked.connect(self.open_add_task)
         self.people_button.clicked.connect(self.open_people)
         self._views.buttonClicked.connect(lambda _button: self.refresh())
@@ -776,6 +795,10 @@ class TasksPage(QWidget):
         self.copy_button.setIcon(_icon("copy", "#CDD2F0", 16))
         self.copy_button.setToolTip("Copia las tareas pendientes de este filtro, una por línea, para pegarlas en un chat")
         row.addWidget(self.copy_button)
+        self.copy_solved_button = QPushButton("Copiar resueltas")
+        self.copy_solved_button.setIcon(_icon("check", "#CDD2F0", 16))
+        self.copy_solved_button.setToolTip("Copia las tareas que muestra Hechas, con su solución, para pegarlas en un chat")
+        row.addWidget(self.copy_solved_button)
         return bar
 
     def _build_filters(self) -> QHBoxLayout:
@@ -865,6 +888,7 @@ class TasksPage(QWidget):
         self.owner_combo.setEnabled(not showing_decisions)
         self.people_button.setEnabled(not showing_decisions)
         self.copy_button.setEnabled(not showing_decisions and done < len(tasks))
+        self.copy_solved_button.setEnabled(not showing_decisions and bool(self._solved(today)))
         if showing_decisions:
             self._show_decisions(today)
         else:
@@ -1083,6 +1107,24 @@ class TasksPage(QWidget):
         self.people_dialog = PeopleDialog(self.store, self)
         self.people_dialog.changed.connect(self.refresh)
         self.people_dialog.show()
+
+    def _solved(self, today: date) -> list[MeetingTask]:
+        """The done tasks Hechas shows, by its range."""
+        since = self.columns["done"].since(today)
+        return [task for task in self._tasks
+                if task.done and (since is None or task.done_on is None or task.done_on >= since)]
+
+    def copy_solved(self) -> None:
+        """Put what Hechas shows on the clipboard, with each solution, ready to paste in a Teams chat."""
+        today = self.today()
+        solved = self._solved(today)
+        if not solved:
+            return
+        combo = self.columns["done"].range_combo
+        period = combo.currentText().lower() if combo.currentData() else ""
+        QApplication.clipboard().setText(solved_message(solved, today, period))
+        self.copied.emit("1 tarea resuelta copiada. Pégala en el chat de Teams." if len(solved) == 1
+                         else f"{len(solved)} tareas resueltas copiadas. Pégalas en el chat de Teams.")
 
     def copy_for_teams(self) -> None:
         """Put the pending tasks of the current filters on the clipboard, ready to paste in a Teams chat."""
