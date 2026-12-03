@@ -95,7 +95,7 @@ class UpdateCheckTests(unittest.TestCase):
 
 
 PAYLOAD = b"MZ installer bytes " * 5000
-INSTALLER_URL = "https://github.com/BastianMoyano/Trans-lite-team/releases/download/v0.2.0/TeamsLite-Setup-0.2.0.exe"
+INSTALLER_URL = "https://github.com/BastianMoyano/AstroMeet/releases/download/v0.2.0/TeamsLite-Setup-0.2.0.exe"
 
 
 class _Response(io.BytesIO):

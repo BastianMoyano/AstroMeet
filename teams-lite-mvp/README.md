@@ -223,11 +223,11 @@ A backup folder belongs to one AstroMeet (`astromeet-backup.json` in it names th
 
 ### Updates
 
-When AstroMeet opens, it asks `https://api.github.com/repos/BastianMoyano/Trans-lite-team/releases/latest` for the latest release, in the background and with a 5-second timeout. The request carries no meeting data, only a generic `TeamsLite-update-check` user agent. Offline, rate-limited or unexpected answers show nothing.
+When AstroMeet opens, it asks `https://api.github.com/repos/BastianMoyano/AstroMeet/releases/latest` for the latest release, in the background and with a 5-second timeout. The request carries no meeting data, only a generic `TeamsLite-update-check` user agent. Offline, rate-limited or unexpected answers show nothing.
 
 If the tag (for example `v0.2.0`) is newer than the running version, a banner says so and, as Orca does, AstroMeet downloads `TeamsLite-Setup-<version>.exe` by itself into `data/.updates/`, showing the progress:
 
-- **Only a verified installer is used.** It must come from `https://github.com/BastianMoyano/Trans-lite-team/releases/download/` and its SHA-256 must match the digest GitHub publishes for the asset. A download that does not match is deleted, a file already in the folder is reused only when it matches, and the installer is checked again right before it runs. Without a digest, or when the download fails, the banner falls back to **Descargar actualización**, which opens the installer in the browser.
+- **Only a verified installer is used.** It must come from `https://github.com/BastianMoyano/AstroMeet/releases/download/` and its SHA-256 must match the digest GitHub publishes for the asset. A download that does not match is deleted, a file already in the folder is reused only when it matches, and the installer is checked again right before it runs. Without a digest, or when the download fails, the banner falls back to **Descargar actualización**, which opens the installer in the browser.
 - **Reiniciar y actualizar** closes AstroMeet, runs the installer with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /MERGETASKS=!tesseract /RELAUNCH=1` (log in `data/.updates/install.log`) and the installer opens AstroMeet again. Not while recording or transcribing.
 - **Closing AstroMeet** with an update ready installs it the same way, without reopening the app.
 - **Novedades** shows the release notes before updating, and the first launch of the new version shows *Novedades de AstroMeet <version>* once; then the downloaded installer is removed (if Windows still holds it, on a later start). Reopening AstroMeet by hand while the silent install is still running keeps that promise for 15 minutes. Release notes are written in Spanish, since the app shows them.
