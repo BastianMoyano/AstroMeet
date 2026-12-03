@@ -4127,6 +4127,48 @@ class TasksSectionUiTests(_DataDirUiCase):
         finally:
             window.close()
 
+    @staticmethod
+    def _table(html_text):
+        """The cells of a copied HTML table, row by row."""
+        import html
+        import re
+        return [[html.unescape(re.sub(r'<[^>]+>', '', cell)).strip()
+                 for cell in re.findall(r'<t[hd][^>]*>(.*?)</t[hd]>', row, re.S)]
+                for row in re.findall(r'<tr[^>]*>(.*?)</tr>', html_text, re.S)]
+
+    def test_copy_for_teams_is_a_table_of_every_pending_task_or_of_the_selected_one(self):
+        storage = Storage(self.data)
+        self._meeting(storage, 'Daily CRM', '| Migrar el CRM | Luis | viernes |\n| Llamar al cliente | Ana | hoy |\n'
+                      '| Enviar el acta | Bea | Realizado |\n| Revisar <b>&</b> firmar | ana | No indicado |\n')
+        window = self._tasks_window(date(2026, 12, 3))
+        try:
+            window.side_nav.setCurrentRow(2)
+            page = window.tasks_page
+            header = ['Tarea', 'Responsable', 'Fecha', 'Prioridad', 'Estado', 'Reunión']
+            self._card(page, 'Migrar el CRM').move_requested.emit('progress')
+
+            page.copy_button.click()  # every pending task of the filters
+            mime = QApplication.clipboard().mimeData()
+            self.assertEqual([header,
+                              ['Llamar al cliente', 'Ana', 'mar 01/12 (vencida)', 'Media', 'Pendiente', 'Daily CRM'],
+                              ['Revisar <b>&</b> firmar', 'Ana', 'mar 08/12 (estimada)', 'Media', 'Pendiente',
+                               'Daily CRM'],
+                              ['Migrar el CRM', 'Luis', 'vie 04/12', 'Media', 'En progreso', 'Daily CRM']],
+                             self._table(mime.html()))  # by owner, then date; done ones left out
+            self.assertNotIn('<b>&</b>', mime.html())  # the task's text is never read as HTML
+            self.assertTrue(mime.text().startswith('Tareas pendientes:\nAna: Llamar al cliente'))  # plain too
+            self.assertEqual('3 tareas copiadas. Pégalas en el chat de Teams.', window.status_label.text())
+
+            self._card(page, 'Enviar el acta').clicked.emit()  # only the selected one, done or not
+            page.detail.copy_button.click()
+            mime = QApplication.clipboard().mimeData()
+            self.assertEqual([header, ['Enviar el acta', 'Bea', 'Hecha en la reunión', 'Media', 'Hecha', 'Daily CRM']],
+                             self._table(mime.html()))
+            self.assertEqual('Tarea:\nBea: Enviar el acta (hecha)\n', mime.text())
+            self.assertEqual('Tarea copiada como tabla. Pégala en el chat de Teams.', window.status_label.text())
+        finally:
+            window.close()
+
     def test_copy_what_was_solved_for_teams(self):
         from teams_lite.tasks import set_done, set_solution, task_key
         storage = Storage(self.data)

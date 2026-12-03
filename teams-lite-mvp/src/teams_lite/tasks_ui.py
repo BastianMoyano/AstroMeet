@@ -4,6 +4,7 @@ Selecting a task or a decision opens its detail in a side panel, without leaving
 """
 from __future__ import annotations
 
+import html
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -114,24 +115,71 @@ def solved_message(tasks: list[MeetingTask], today: date, period: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-def teams_message(tasks: list[MeetingTask], today: date) -> str:
-    """The pending tasks as plain lines to paste in a Teams chat, by owner and then by date.
+TABLE_HEADER = ("Tarea", "Responsable", "Fecha", "Prioridad", "Estado", "Reunión")
+_CELL = "border:1px solid #8A8FB8;padding:4px 8px;text-align:left"
 
-    Each person keeps one spelling, the first seen, as in the owner filter.
-    """
+
+def owner_names(tasks: list[MeetingTask]) -> dict[str, str]:
+    """Each person's one spelling, the first seen, as in the owner filter."""
     names: dict[str, str] = {}
     for task in tasks:
         names.setdefault(owner_key(task.owner), task.owner)
-    pending = sorted((task for task in tasks if not task.done), key=lambda task: (owner_key(task.owner), task.due_date))
-    lines = ["Tareas pendientes:"]
-    for task in pending:
-        notes = [_short_day(task.due_date, today)]
-        if task.is_overdue(today):
-            notes.append("vencida")
-        elif task.due_estimated:
-            notes.append("estimada")
-        lines.append(f"{names[owner_key(task.owner)]}: {task.text} ({', '.join(notes)})")
+    return names
+
+
+def _by_owner(tasks: list[MeetingTask]) -> list[MeetingTask]:
+    return sorted(tasks, key=lambda task: (owner_key(task.owner), task.due_date))
+
+
+def teams_text(heading: str, tasks: list[MeetingTask], names: dict[str, str], today: date) -> str:
+    """The tasks as plain lines to paste in a Teams chat, by owner and then by date."""
+    lines = [heading]
+    for task in _by_owner(tasks):
+        if task.done:
+            notes = ["hecha"]
+        else:
+            notes = [_short_day(task.due_date, today)]
+            if task.is_overdue(today):
+                notes.append("vencida")
+            elif task.due_estimated:
+                notes.append("estimada")
+        lines.append(f"{names.get(owner_key(task.owner), task.owner)}: {task.text} ({', '.join(notes)})")
     return "\n".join(lines) + "\n"
+
+
+def teams_message(tasks: list[MeetingTask], today: date) -> str:
+    """The pending tasks as plain lines to paste in a Teams chat, by owner and then by date."""
+    return teams_text("Tareas pendientes:", [task for task in tasks if not task.done], owner_names(tasks), today)
+
+
+def _table_day(task: MeetingTask, today: date) -> str:
+    if task.completed_in_meeting and task.done:
+        return "Hecha en la reunión"
+    day = _short_day(task.due_date, today)
+    if task.is_overdue(today):
+        return f"{day} (vencida)"
+    return f"{day} (estimada)" if task.due_estimated else day
+
+
+def teams_table(tasks: list[MeetingTask], names: dict[str, str], today: date) -> str:
+    """The tasks as an HTML table, by owner and then by date: Teams pastes it as a table, which can then go
+    into a Loop table. The tasks' own text is escaped, never read as HTML."""
+    def row(cells, tag):
+        return "<tr>" + "".join(f'<{tag} style="{_CELL}">{html.escape(cell)}</{tag}>' for cell in cells) + "</tr>"
+    rows = [row(TABLE_HEADER, "th")]
+    for task in _by_owner(tasks):
+        rows.append(row((task.text, names.get(owner_key(task.owner), task.owner) or "Sin responsable",
+                         _table_day(task, today), PRIORITY_NAMES[task.priority], STATE_NAMES[task.column],
+                         task.title), "td"))
+    return f'<table style="border-collapse:collapse">{"".join(rows)}</table>'
+
+
+def _clipboard_table(text: str, table: str) -> None:
+    """Put the table on the clipboard, with the plain lines for apps that cannot paste HTML."""
+    data = QMimeData()
+    data.setHtml(table)
+    data.setText(text)
+    QApplication.clipboard().setMimeData(data)
 
 
 def due_tooltip(task: MeetingTask) -> str:
@@ -421,6 +469,7 @@ class DetailPanel(QFrame):
     move_requested = Signal(str)  # board state of the task shown
     priority_requested = Signal(str)  # priority of the task shown
     astro_requested = Signal(str)  # what Astro says about the task shown
+    copy_requested = Signal()  # «Copiar para Teams» of the task shown
     save_requested = Signal(str, str, str)  # the task's owner, description and solution, as edited
     closed = Signal()
 
@@ -507,7 +556,14 @@ class DetailPanel(QFrame):
         self.open_button.setObjectName("primaryButton")
         self.open_button.setIcon(_icon("book", "#0E0F3A", 16))
         self.open_button.setToolTip("Abre la minuta de su reunión en Grabar")
-        layout.addWidget(self.open_button)
+        self.copy_button = QPushButton("Copiar para Teams")
+        self.copy_button.setIcon(_icon("copy", "#CDD2F0", 16))
+        self.copy_button.setToolTip("Copia esta tarea como tabla, para pegarla en un chat de Teams o en una tabla de Loop")
+        buttons = QHBoxLayout()
+        buttons.addWidget(self.copy_button, 1)
+        buttons.addWidget(self.open_button, 1)
+        layout.addLayout(buttons)
+        self.copy_button.clicked.connect(self.copy_requested.emit)
         self.close_button.clicked.connect(self.closed.emit)
         self.open_button.clicked.connect(lambda: self.open_requested.emit(self._meeting_id))
         self.state_combo.activated.connect(lambda _index: self.move_requested.emit(self.state_combo.currentData()))
@@ -596,6 +652,7 @@ class DetailPanel(QFrame):
         self.place_value.setText(place)
         self._show_rows(task=True)
         self.open_button.setVisible(not task.manual)
+        self.copy_button.show()
         self.show()
 
     def show_decision(self, decision: MeetingDecision, today: date, place: str, others: list[str]) -> None:
@@ -612,6 +669,7 @@ class DetailPanel(QFrame):
         self.others_value.setText("\n".join(f"• {text}" for text in others) or "Es la única de esa reunión.")
         self._show_rows(task=False)
         self.open_button.show()
+        self.copy_button.hide()
         self.show()
 
 
@@ -783,6 +841,7 @@ class TasksPage(QWidget):
         self.detail.save_requested.connect(self._save_selected)
         self.detail.priority_requested.connect(self._prioritize_selected)
         self.detail.astro_requested.connect(self.astro_says.emit)
+        self.detail.copy_requested.connect(self.copy_selected_for_teams)
         self.reload_filters()
 
     def _build_toolbar(self) -> QFrame:
@@ -817,7 +876,7 @@ class TasksPage(QWidget):
         row.addWidget(self.export_button)
         self.copy_button = QPushButton("Copiar para Teams")
         self.copy_button.setIcon(_icon("copy", "#CDD2F0", 16))
-        self.copy_button.setToolTip("Copia las tareas pendientes de este filtro, una por línea, para pegarlas en un chat")
+        self.copy_button.setToolTip("Copia las tareas pendientes de este filtro como tabla, para pegarlas en un chat de Teams o en una tabla de Loop")
         row.addWidget(self.copy_button)
         self.copy_solved_button = QPushButton("Copiar resueltas")
         self.copy_solved_button.setIcon(_icon("check", "#CDD2F0", 16))
@@ -1163,6 +1222,17 @@ class TasksPage(QWidget):
         pending = sum(not task.done for task in self._tasks)
         if not pending:
             return
-        QApplication.clipboard().setText(teams_message(self._tasks, self.today()))
+        today, names = self.today(), owner_names(self._tasks)
+        _clipboard_table(teams_message(self._tasks, today),
+                         teams_table([task for task in self._tasks if not task.done], names, today))
         self.copied.emit(f"{pending} tarea copiada. Pégala en el chat de Teams." if pending == 1
                          else f"{pending} tareas copiadas. Pégalas en el chat de Teams.")
+
+    def copy_selected_for_teams(self) -> None:
+        """Put only the selected task on the clipboard, as a one-row table, done or not."""
+        task = self._selected_task()
+        if task is None:
+            return
+        today, names = self.today(), owner_names(self._tasks)
+        _clipboard_table(teams_text("Tarea:", [task], names, today), teams_table([task], names, today))
+        self.copied.emit("Tarea copiada como tabla. Pégala en el chat de Teams.")

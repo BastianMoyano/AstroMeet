@@ -260,13 +260,20 @@ The left menu has six sections, each drawn as one of Astro's rooms: a header wit
   - **Hechas shows the recent ones.** Above its cards, Hechas picks which finished tasks to show by the day they were finished: **Últimos 7 días** (the default), **Últimos 30 días** or **Todas**; the column says how many older ones it is hiding (*12 más antiguas ocultas*). Tasks done during the meeting, or before AstroMeet kept the day, count as finished on their meeting's day. The bar above the board still counts every done task.
   - **Decisions next to the tasks.** **Decisiones** switches the board to the decisions of the same meetings, read from each minutes' *Decisiones* section (bullets, numbered items or a table's first column, without Markdown). They are a record of what was agreed, not to-dos, so they show as cards without a checkbox, each with its context: meeting, day and place (*Organización › Proyecto*). Clicking one opens **Detalle de decisión** in the side panel, with the other decisions of that meeting and **Ver minuta**; double-click opens the minutes. The bar counts both for the current filters (*3 pendientes · 1 vencida · 2 hechas · 5 decisiones*); the owner filter, *Personas…* and *Copiar para Teams* apply to tasks only.
   - **Exportar…** saves the section for the current organization, project and owner as a CSV that Excel in Spanish opens directly (`;` between columns, UTF-8 with BOM): one row per task, done ones included, then one per decision, with *Tipo, Descripción, Responsable, Fecha, Estado, Reunión, Fecha de la reunión, Lugar, Prioridad, Detalle, Solución* (the last three, added later, go last so a sheet built on the others keeps working; *Detalle* is the task's description).
-  - **By owner, ready to send.** *Todos los responsables* filters the list by person ("ana" and "Ana" are one person, shown with the first spelling seen). **Copiar para Teams** copies the pending tasks of the current filters, one line each by owner and then by date, ready to paste in a chat:
+  - **By owner, ready to send.** *Todos los responsables* filters the list by person ("ana" and "Ana" are one person, shown with the first spelling seen). **Copiar para Teams** copies the pending tasks of the current filters as a table, by owner and then by date, with the columns *Tarea*, *Responsable*, *Fecha*, *Prioridad*, *Estado* and *Reunión*:
+
+    | Tarea | Responsable | Fecha | Prioridad | Estado | Reunión |
+    | --- | --- | --- | --- | --- | --- |
+    | Llamar al cliente | Ana | mar 01/12 (vencida) | Media | Pendiente | Daily CRM |
+    | Migrar el CRM | Luis | vie 04/12 | Media | En progreso | Daily CRM |
+
+    Teams pastes it as a table. To make it a Loop table, create one in the chat (*Loop* › *Tabla*) and paste the rows into it; an app outside Teams cannot create Loop components. Apps that cannot paste tables get the same tasks as lines:
     ```
     Tareas pendientes:
     Ana: Llamar al cliente (mar 01/12, vencida)
     Luis: Migrar el CRM (vie 04/12)
     ```
-    Estimated dates say *estimada*; done tasks are left out, and the button is off when nothing is pending.
+    Estimated dates say *estimada*; done tasks are left out, and the button is off when nothing is pending. To send just one task, select it and use **Copiar para Teams** in *Detalle de tarea*: it copies a one-row table, even when the task is done.
     **Copiar resueltas** copies what Hechas shows (its range: the last 7 days, the last 30 or all), by owner and then by the day each was finished, with its solution:
     ```
     Tareas resueltas (últimos 7 días):
