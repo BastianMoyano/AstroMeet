@@ -945,6 +945,14 @@ _ICON_PATHS = {
         '<path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 '
         '1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>'
     ),
+    "settings": (
+        '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73'
+        'l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38'
+        'a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18'
+        'a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08'
+        'a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08'
+        'a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>'
+    ),
     "network": (
         '<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/>'
         '<rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/>'
@@ -1560,6 +1568,7 @@ class MainWindow(QMainWindow):
         self.admin_page = self._build_admin_page()
         self.backups_page = self._build_backups_page()
         self.mascot_page = self._build_mascot()
+        self.settings_page = self._build_settings_page()
 
         self.pages = RoomStack()
         self.side_nav = QListWidget()
@@ -1570,9 +1579,7 @@ class MainWindow(QMainWindow):
             ("Grabar", "video", self.recording_page),
             ("Biblioteca", "book", self.preview_page),
             ("Tareas", "list", self.tasks_page),
-            ("Organización", "network", self.admin_page),
-            ("Respaldos", "archive", self.backups_page),
-            ("Mascota", "cat", self.mascot_page),
+            ("Configuración", "settings", self.settings_page),
         ):
             nav_icon = QIcon()
             nav_icon.addPixmap(_render_svg(icon, NAV_ICON_COLOR, 20), QIcon.Mode.Normal)
@@ -2017,8 +2024,51 @@ class MainWindow(QMainWindow):
             self.preview_page.refresh()  # screenshots may have been added since the last visit
         elif self.pages.currentWidget() is self.tasks_page:
             self.tasks_page.reload_filters()  # minutes, organizations or projects may have changed
-        elif self.pages.currentWidget() is self.admin_page:
+        elif self.pages.currentWidget() is self.settings_page:
+            self._settings_tab_shown()
+
+    def _build_settings_page(self) -> QWidget:
+        """Configuración: Organización, Respaldos and Mascota, one tab each, every one with its own room."""
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        bar = QHBoxLayout()
+        bar.setContentsMargins(32, 16, 32, 0)
+        bar.setSpacing(8)
+        self.settings_stack = QStackedWidget()
+        self.settings_tabs: dict[str, QPushButton] = {}
+        group = QButtonGroup(page)
+        for name, icon, section in (("Organización", "network", self.admin_page),
+                                    ("Respaldos", "archive", self.backups_page),
+                                    ("Mascota", "cat", self.mascot_page)):
+            button = QPushButton(name)
+            button.setObjectName("ghostButton")
+            button.setCheckable(True)
+            set_button_icon(button, icon, COLORS["text_soft"])
+            button.clicked.connect(lambda _checked=False, section=section: self._show_settings_tab(section))
+            group.addButton(button)
+            bar.addWidget(button)
+            self.settings_tabs[name] = button
+            self.settings_stack.addWidget(section)
+        bar.addStretch(1)
+        layout.addLayout(bar)
+        layout.addWidget(self.settings_stack, 1)
+        self.settings_tabs["Organización"].setChecked(True)
+        return page
+
+    def _show_settings_tab(self, section: QWidget) -> None:
+        self.settings_stack.setCurrentWidget(section)
+        self._settings_tab_shown()
+
+    def _settings_tab_shown(self) -> None:
+        if self.settings_stack.currentWidget() is self.admin_page:
             self.hours_card.refresh()  # meetings may have finished or moved since the last visit
+
+    def show_settings(self, name: str) -> None:
+        """Open Configuración on one of its tabs: Organización, Respaldos or Mascota."""
+        self.settings_tabs[name].click()
+        self.side_nav.setCurrentRow(self.pages.indexOf(self.settings_page))
 
     def _build_header(self) -> SectionHeader:
         header = SectionHeader("Grabar")
