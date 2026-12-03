@@ -1021,7 +1021,8 @@ class MinutesUiTests(unittest.TestCase):
     def test_generate_minutes_uses_selected_cli_and_shows_the_result(self):
         calls = []
 
-        def fake_generate(transcript, meeting_dir, *, cli, meeting_day, people, recorder):
+        def fake_generate(transcript, meeting_dir, *, cli, meeting_day, people, recorder, sections):
+            self.assertEqual([], sections)  # a meeting in the Cofre: the usual sections
             self.assertEqual('', recorder)  # no name set: the transcript says "Local"
             calls.append((transcript, Path(meeting_dir), cli, meeting_day))
             self.assertEqual([], people)  # nobody gathered in Personas yet
@@ -1050,6 +1051,67 @@ class MinutesUiTests(unittest.TestCase):
                 self.assertIn('Minuta lista', window.status_label.text())
                 self.assertEqual('Regenerar minuta', window.generate_minutes_button.text())
                 self.assertTrue(window.generate_minutes_button.isEnabled())
+            finally:
+                window.close()
+
+    def test_an_organization_sets_the_sections_of_its_minutes(self):
+        from teams_lite.minutes_templates import load_sections
+        received = []
+        usual = 'Objetivo\nAsistentes\nTemas tratados\nDecisiones\nTareas\nPendientes'
+
+        def fake_generate(transcript, meeting_dir, *, sections, **_ignored):
+            received.append(sections)
+            (Path(meeting_dir) / 'minutes.md').write_text('# Minuta\n', encoding='utf-8')
+            return Path(meeting_dir) / 'minutes.md'
+
+        with tempfile.TemporaryDirectory() as d, \
+             mock.patch('teams_lite.app.generate_minutes', side_effect=fake_generate):
+            meeting_id, _meeting_dir = self._meeting_with_transcript(d)
+            storage = Storage(d)
+            acme = storage.create_organization('Acme')
+            storage.create_organization('Beta')
+            storage.move_meeting(meeting_id, acme, None)
+            window = self._open(d)
+            try:
+                card = window.minutes_template_card
+                admin = window.admin_page
+                self.assertTrue(admin.isAncestorOf(card))
+                self.assertFalse(card.editor.isEnabled())  # nothing to edit until an organization is chosen
+
+                def pick(name):
+                    item = admin.organization_list.findItems(name, Qt.MatchFlag.MatchStartsWith)[0]
+                    admin.organization_list.setCurrentItem(item)
+                    self.application.processEvents()
+
+                pick('Acme')
+                self.assertTrue(card.editor.isEnabled())
+                self.assertIn('Acme', card.hint.text())
+                self.assertEqual(usual, card.editor.toPlainText())  # starts from the usual sections
+                card.editor.setPlainText('Objetivo\nRiesgos: riesgos y su mitigación\nPróxima reunión')
+                card.save_button.click()
+                saved = ['Objetivo', 'Riesgos: riesgos y su mitigación', 'Próxima reunión', 'Decisiones', 'Tareas']
+                self.assertEqual(saved, load_sections(d, acme))
+                self.assertEqual('\n'.join(saved), card.editor.toPlainText())  # shows what was kept
+                self.assertIn('Decisiones y Tareas', window.status_label.text())
+
+                pick('Beta')
+                self.assertEqual(usual, card.editor.toPlainText())
+                pick('Acme')
+                self.assertEqual('\n'.join(saved), card.editor.toPlainText())
+
+                window.side_nav.setCurrentRow(0)
+                window.placement_picker.set_placement(acme, None)  # Grabar lists the meetings of Acme
+                self.application.processEvents()
+                window.table.selectRow(0)
+                self.application.processEvents()
+                window.generate_minutes_button.click()
+                self._wait(lambda: window.view_minutes_button.isChecked())
+                self.assertEqual([saved], received)  # the minutes of an Acme meeting use Acme's sections
+
+                pick('Acme')
+                card.reset_button.click()
+                self.assertEqual([], load_sections(d, acme))
+                self.assertEqual(usual, card.editor.toPlainText())
             finally:
                 window.close()
 

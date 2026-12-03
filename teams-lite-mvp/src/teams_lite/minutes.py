@@ -201,6 +201,7 @@ def generate_minutes(
     meeting_day: date | None = None,
     people: Sequence[str] = (),
     recorder: str = "",
+    sections: Sequence[str] = (),
 ) -> Path:
     """Ask the CLI for the minutes and save them; previous minutes survive any failure.
 
@@ -222,6 +223,11 @@ def generate_minutes(
     if recorder.strip():
         when += (f"\n\nQuien grabó la reunión es {recorder.strip()}: en la transcripción aparece como "
                  f"\"{recorder.strip()}\" o, en grabaciones anteriores, como \"Local\".")
+    if sections:
+        # The organization's own sections (Organización › Secciones de la minuta); they keep Decisiones and Tareas.
+        when += ("\n\nSecciones de esta organización, en este orden y con estos títulos, en lugar de las de las reglas "
+                 "(lo que sigue a «:» dice qué incluir en esa sección):\n"
+                 + "\n".join(f"- {section}" for section in sections))
     stdin_text = f"{MINUTES_PROMPT}{when}\n\n<transcripcion>\n{transcript.strip()}\n</transcripcion>\n"
     with tempfile.TemporaryDirectory(prefix="teams-lite-minutes-") as scratch:
         output_path = Path(scratch) / "minutes.md"

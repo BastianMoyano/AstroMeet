@@ -101,6 +101,8 @@ from .storage import Storage
 from .backup_ui import BackupCard
 from .followup import previous_filing
 from .hours_ui import HoursCard
+from .minutes_templates import load_sections
+from .minutes_templates_ui import MinutesTemplateCard
 from .people import load_people
 from .tasks import list_tasks, meeting_day, meeting_recap, owners_due
 from .tasks_ui import TasksPage
@@ -325,7 +327,7 @@ QLabel#detailValue {
     color: #EEF0FF;
     font-size: 13px;
 }
-QPlainTextEdit#solutionInput {
+QPlainTextEdit#solutionInput, QPlainTextEdit#sectionsInput {
     padding: 6px 8px;
     border: 1px solid #3D4385;
     border-radius: 10px;
@@ -334,7 +336,7 @@ QPlainTextEdit#solutionInput {
     font-size: 13px;
     selection-background-color: #2E3470;
 }
-QPlainTextEdit#solutionInput:focus {
+QPlainTextEdit#solutionInput:focus, QPlainTextEdit#sectionsInput:focus {
     border: 1px solid #8BF5E8;
 }
 QLabel#statePillSmall {
@@ -1709,6 +1711,11 @@ class MainWindow(QMainWindow):
         self.hours_card = HoursCard(self.store, page)
         page.add_card(self.hours_card)
         self.hours_card.status.connect(self._set_status)
+        self.minutes_template_card = MinutesTemplateCard(self.store, page)
+        page.add_card(self.minutes_template_card)
+        self.minutes_template_card.status.connect(self._set_status)
+        page.organization_list.itemSelectionChanged.connect(
+            lambda: self.minutes_template_card.show_organization(page._selected(page.organization_list)))
         return page
 
     def _build_backups_page(self) -> QWidget:
@@ -3292,6 +3299,7 @@ class MainWindow(QMainWindow):
         day = meeting_day(meeting["started_utc"]) if meeting else None
         people = [person.name for person in load_people(self.store.root)]
         recorder = load_local_name(self.store.root)
+        sections = load_sections(self.store.root, meeting["organization_id"] if meeting else None)
         self._minutes_jobs.add(meeting_id)
         self._sync_minutes_controls()
         self._set_status(f"Generando la minuta con {_CLI_LABELS[cli]}… puede tardar 1–2 minutos.")
@@ -3299,7 +3307,7 @@ class MainWindow(QMainWindow):
         def work() -> None:
             try:
                 generate_minutes(transcript, meeting_dir, cli=cli, meeting_day=day, people=people,
-                                 recorder=recorder)
+                                 recorder=recorder, sections=sections)
                 self.signals.minutes_ready.emit(meeting_id)
             except MinutesError as exc:
                 self.signals.minutes_failed.emit(meeting_id, str(exc))

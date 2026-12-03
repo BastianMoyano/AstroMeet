@@ -96,6 +96,20 @@ class MinutesTests(unittest.TestCase):
             generate_minutes(TRANSCRIPT, meeting_dir, cli="claude", runner=runner, which=which)
             self.assertNotIn("Quien grabó", runner.calls[1]["stdin"])
 
+    def test_the_ai_uses_the_sections_of_the_meetings_organization(self):
+        runner = FakeRunner()
+        with tempfile.TemporaryDirectory() as meeting_dir:
+            generate_minutes(TRANSCRIPT, meeting_dir, cli="claude", runner=runner, which=which,
+                             sections=["Objetivo", "Riesgos: riesgos y su mitigación", "Decisiones", "Tareas"])
+            stdin = runner.calls[0]["stdin"]
+            self.assertTrue(stdin.startswith(MINUTES_PROMPT))
+            self.assertIn("Secciones de esta organización, en este orden y con estos títulos, en lugar de las de "
+                          "las reglas (lo que sigue a «:» dice qué incluir en esa sección):\n- Objetivo\n"
+                          "- Riesgos: riesgos y su mitigación\n- Decisiones\n- Tareas", stdin)
+            self.assertLess(stdin.index("Secciones de esta organización"), stdin.index("\n<transcripcion>\n"))
+            generate_minutes(TRANSCRIPT, meeting_dir, cli="claude", runner=runner, which=which)
+            self.assertNotIn("Secciones de esta organización", runner.calls[1]["stdin"])
+
     def test_without_a_meeting_day_no_date_is_given(self):
         runner = FakeRunner()
         with tempfile.TemporaryDirectory() as meeting_dir:
