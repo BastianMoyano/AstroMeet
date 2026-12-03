@@ -164,6 +164,17 @@ class ColleagueTests(_Colleagues):
         self.assertEqual([], self.ana_tasks(''))  # no name set: nothing is hers
         self.assertEqual([], team_tasks(read_members(self.bastian), self.bastian, 'Ana'))  # never your own file
 
+    def test_a_pick_inside_the_team_files_folder_still_meets_the_team(self):
+        for picked in (self.shared / TEAM_DIR, self.shared / TEAM_DIR / TEAM_DIR):  # one level too far, or two
+            picked.mkdir(parents=True, exist_ok=True)
+            self.ana.folder = str(picked)
+            self.assertEqual(['Migrar el CRM', 'Enviar el acta'], [task.text for task in self.ana_tasks()])
+            path = publish(self.ana_store, self.ana, 'Ana', at(11))
+            self.assertEqual(self.shared / TEAM_DIR / f'{self.ana.member_id}.json', path)  # next to Bastián's
+        self.assertFalse((self.shared / TEAM_DIR / TEAM_DIR / TEAM_DIR).exists())  # no folder nested again
+        save_team_settings(self.theirs, self.ana)
+        self.assertEqual(str(self.shared), load_team_settings(self.theirs).folder)  # what she is shown
+
     def test_her_change_shows_at_once_for_her_and_reaches_the_owner_once(self):
         task = self.ana_tasks()[0]
         record_change(self.theirs, self.ana, task, state='done', solution='Migrado con el script', now=at(11))

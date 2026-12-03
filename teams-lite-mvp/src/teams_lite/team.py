@@ -53,7 +53,7 @@ def load_team_settings(data_root: str | Path) -> TeamSettings:
         return settings
     organizations = data.get("organizations")
     return TeamSettings(
-        folder=data["folder"] if isinstance(data.get("folder"), str) else "",
+        folder=shared_folder(data["folder"]) if isinstance(data.get("folder"), str) else "",
         organizations=[item for item in organizations if isinstance(item, str)]
         if isinstance(organizations, list) else [],
         member_id=data["member_id"],
@@ -125,11 +125,22 @@ def _changes(raw) -> dict[str, dict]:
             if isinstance(key, str) and (change := _change(value)) is not None}
 
 
+def shared_folder(folder: str) -> str:
+    """The folder the team shares. A pick of its `astromeet-equipo` folder, or of one inside it, means the folder
+    above: whoever opens one level too far still meets the team instead of nesting another `astromeet-equipo`."""
+    parts = Path(folder).parts
+    for index, part in enumerate(parts):
+        if index and part.casefold() == TEAM_DIR:
+            return str(Path(*parts[:index]))
+    return folder
+
+
 def _team_folder(settings: TeamSettings) -> Path | None:
     """The shared folder's member files; None when no folder was chosen or it is not there."""
-    if not settings.folder or not Path(settings.folder).is_dir():
+    folder = shared_folder(settings.folder)
+    if not folder or not Path(folder).is_dir():
         return None
-    return Path(settings.folder) / TEAM_DIR
+    return Path(folder) / TEAM_DIR
 
 
 def _own_file(settings: TeamSettings) -> Path | None:
