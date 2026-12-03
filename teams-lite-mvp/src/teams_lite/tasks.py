@@ -4,6 +4,8 @@ The minutes ask the AI for a "Tareas" table with the columns Tarea, Responsable 
 What changes by hand (done or not, board column, a new owner, its solution and the day it was finished) is
 kept in each meeting's folder, so it travels with the meeting.
 A task without a readable date is due DEFAULT_BUSINESS_DAYS after its meeting, as follow-ups usually are.
+Tasks added by hand live in MANUAL_DIR in the data folder (so backups carry them): MANUAL_FILE lists them and
+their own tasks.json keeps their status, as a meeting's does.
 """
 from __future__ import annotations
 
@@ -11,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -28,6 +31,9 @@ BOARD_STATES = ("pending", "progress", "blocked", "done")
 # Most urgent first: each column lists Alta, then Media (the default, never written down), then Baja.
 PRIORITIES = ("high", "normal", "low")
 DEFAULT_BUSINESS_DAYS = 5
+MANUAL_DIR = "manual-tasks"  # meeting folders always start with their date, so it never names a meeting
+MANUAL_FILE = "added.json"
+MANUAL_TITLE = "Agregada a mano"  # where a task added by hand says it comes from, instead of a meeting
 _MONTHS = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
            "noviembre", "diciembre")
 _WEEKDAYS = ("lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo")
@@ -65,6 +71,14 @@ class MeetingTask:
     priority: str = "normal"  # one of PRIORITIES
     description: str = ""  # more detail than the one-line task, written by hand
     done_on: date | None = None  # the day it was finished (its meeting's day when that was not kept); None if not done
+    manual: bool = False  # added by hand: meeting_id is MANUAL_DIR, meeting_day the day it was added
+    organization_id: str | None = None  # a task added by hand is filed here; a meeting's task, with its meeting
+    project_id: str | None = None
+
+    @property
+    def place_key(self) -> str:
+        """What its place (Organización › Proyecto) is looked up by: its meeting, or itself when added by hand."""
+        return f"{MANUAL_DIR}/{self.key}" if self.manual else self.meeting_id
 
     @property
     def column(self) -> str:
@@ -290,6 +304,13 @@ def set_state(meeting_dir: str | Path, key: str, state: str, *, on: date | None 
     _save(meeting_dir, status)
 
 
+def _forget(status: _Status, key: str) -> None:
+    status.done.discard(key)
+    status.reopened.discard(key)
+    for values in (status.state, status.owner, status.solution, status.done_on, status.priority, status.description):
+        values.pop(key, None)
+
+
 def _set_text(meeting_dir: str | Path, name: str, key: str, text: str) -> None:
     status = _load_status(meeting_dir)
     values = getattr(status, name)
@@ -331,10 +352,91 @@ def completed_in_minutes(due_text: str) -> bool:
     return bool(words) and words[0] in _DONE_WORDS
 
 
+def _load_added(data_root: Path) -> list[dict]:
+    """The tasks added by hand, in the order they were added; a missing or damaged file means none."""
+    try:
+        data = json.loads((data_root / MANUAL_DIR / MANUAL_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    entries = data.get("tasks") if isinstance(data, dict) else None
+    added = []
+    for entry in entries if isinstance(entries, list) else []:
+        if not (isinstance(entry, dict) and all(isinstance(entry.get(name), str) and entry[name]
+                                                for name in ("id", "text", "due", "created"))):
+            continue
+        try:
+            date.fromisoformat(entry["due"]), date.fromisoformat(entry["created"])
+        except ValueError:
+            continue
+        added.append(entry)
+    return added
+
+
+def _save_added(data_root: Path, entries: list[dict]) -> None:
+    folder = data_root / MANUAL_DIR
+    folder.mkdir(exist_ok=True)
+    temp = folder / (MANUAL_FILE + ".tmp")
+    temp.write_text(json.dumps({"tasks": entries}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(temp, folder / MANUAL_FILE)
+
+
+def add_manual_task(store: Storage, text: str, owner: str, due: date, *, organization_id: str | None = None,
+                    project_id: str | None = None, today: date | None = None) -> str:
+    """Add a task that came up outside a meeting; returns its key. A project needs its organization."""
+    text = " ".join(text.split())
+    if not text:
+        raise ValueError("A task needs its text")
+    if project_id is not None and organization_id is None:
+        raise ValueError("A project belongs to an organization")
+    key = "m-" + uuid.uuid4().hex[:12]
+    entries = _load_added(store.root)
+    entries.append({"id": key, "text": text, "owner": " ".join(owner.split()), "due": due.isoformat(),
+                    "organization_id": organization_id, "project_id": project_id,
+                    "created": (today or date.today()).isoformat()})
+    _save_added(store.root, entries)
+    return key
+
+
+def delete_manual_task(store: Storage, key: str) -> None:
+    """Remove a task added by hand, with everything kept about it."""
+    _save_added(store.root, [entry for entry in _load_added(store.root) if entry["id"] != key])
+    folder = store.root / MANUAL_DIR
+    status = _load_status(folder)
+    _forget(status, key)
+    _save(folder, status)
+
+
+def _placed(value, wanted) -> bool:
+    return wanted is ANY or value == wanted
+
+
+def _manual_tasks(store: Storage, lookup: dict[str, str], organization_id, project_id) -> list[MeetingTask]:
+    """The tasks added by hand filed in a place (ANY ignores a filter, None is the Cofre or no project)."""
+    folder = store.root / MANUAL_DIR
+    status = _load_status(folder)
+    tasks = []
+    for entry in reversed(_load_added(store.root)):  # newest added first
+        organization, project = entry.get("organization_id"), entry.get("project_id")
+        if not (_placed(organization, organization_id) and _placed(project, project_id)):
+            continue
+        key, owner, created = entry["id"], str(entry.get("owner") or ""), date.fromisoformat(entry["created"])
+        done = key in status.done
+        said = status.owner.get(key, owner)
+        tasks.append(MeetingTask(MANUAL_DIR, MANUAL_TITLE, entry["text"], lookup.get(person_key(said), said), "",
+                                 key, done, date.fromisoformat(entry["due"]), False, owner_said=owner,
+                                 meeting_day=created, state=status.state.get(key, "pending"),
+                                 solution=status.solution.get(key, ""), priority=status.priority.get(key, "normal"),
+                                 description=status.description.get(key, ""),
+                                 done_on=_finished_on(status.done_on.get(key), created) if done else None,
+                                 manual=True, organization_id=organization, project_id=project))
+    return tasks
+
+
 def list_tasks(store: Storage, *, organization_id=ANY, project_id=ANY) -> list[MeetingTask]:
-    """Tasks of the meetings filed in a place (ANY ignores a filter), newest meeting first."""
-    result: list[MeetingTask] = []
+    """Tasks of a place (ANY ignores a filter): those added by hand, newest first, then the meetings' ones,
+    newest meeting first."""
     lookup = people_lookup(load_people(store.root))
+    result = _manual_tasks(store, lookup, organization_id, project_id)
     for meeting in store.list_meetings(organization_id=organization_id, project_id=project_id):
         result.extend(_meeting_tasks(store, meeting, lookup) or [])
     return result

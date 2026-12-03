@@ -23,6 +23,7 @@ from teams_lite.tasks import (
     task_key,
 )
 from teams_lite.people import Person, save_people
+from teams_lite.tasks import MANUAL_DIR, add_manual_task, delete_manual_task
 
 MINUTES = """# Minuta: Daily
 
@@ -294,6 +295,46 @@ class TaskStatusTests(unittest.TestCase):
 
         (folder / TASKS_FILE).write_text(json.dumps({'done': [], 'priority': {key: 'urgent'}}), encoding='utf-8')
         self.assertEqual('normal', list_tasks(self.store)[0].priority)  # damaged: the default
+
+    def test_tasks_added_by_hand_live_with_the_meetings_tasks(self):
+        zenith = self.store.create_organization('Zenith')
+        crm = self.store.create_project(zenith, 'CRM')
+        self._meeting('Daily', MINUTES)
+        today = date(2026, 12, 3)
+        first = add_manual_task(self.store, '  Renovar el dominio ', ' Ana ', date(2026, 12, 10), today=today)
+        second = add_manual_task(self.store, 'Preparar la demo', '', date(2026, 12, 4), organization_id=zenith,
+                                 project_id=crm, today=today)
+
+        def texts(**placement):
+            return [task.text for task in list_tasks(self.store, **placement)]
+
+        # Newest added first, then the meetings' tasks.
+        self.assertEqual(['Preparar la demo', 'Renovar el dominio', 'Migrar el CRM', 'Enviar la propuesta'], texts())
+        manual = list_tasks(self.store)[1]
+        self.assertEqual((True, MANUAL_DIR, first, 'Ana', 'Ana', date(2026, 12, 10), False, today, None, None),
+                         (manual.manual, manual.meeting_id, manual.key, manual.owner, manual.owner_said,
+                          manual.due_date, manual.due_estimated, manual.meeting_day, manual.organization_id,
+                          manual.project_id))
+        self.assertEqual(['Preparar la demo'], texts(organization_id=zenith, project_id=crm))
+        self.assertEqual(['Renovar el dominio', 'Migrar el CRM', 'Enviar la propuesta'], texts(organization_id=None))
+        self.assertEqual(['Preparar la demo'], [task.text for task in overdue_tasks(self.store, date(2026, 12, 5))
+                                                if task.manual])
+
+        folder = self.store.root / MANUAL_DIR  # done, owner, solution: as any task
+        set_done(folder, first, True, on=date(2026, 12, 5))
+        set_solution(folder, first, 'Renovado por dos años.')
+        task = next(task for task in list_tasks(self.store) if task.key == first)
+        self.assertEqual((True, date(2026, 12, 5), 'Renovado por dos años.'), (task.done, task.done_on, task.solution))
+
+        delete_manual_task(self.store, first)
+        self.assertEqual(['Preparar la demo', 'Migrar el CRM', 'Enviar la propuesta'], texts())
+        self.assertNotIn(first, (folder / TASKS_FILE).read_text(encoding='utf-8'))  # nothing of it is left
+        self.assertIn(second, (folder / 'added.json').read_text(encoding='utf-8'))
+        with self.assertRaises(ValueError):
+            add_manual_task(self.store, '  ', 'Ana', date(2026, 12, 10), today=today)
+
+        (folder / 'added.json').write_text('{no es json', encoding='utf-8')
+        self.assertEqual(['Migrar el CRM', 'Enviar la propuesta'], texts())  # damaged: none
 
     def test_a_done_task_remembers_the_day_it_was_finished(self):
         meeting = self._meeting('Daily', '## Tareas\n| Tarea | Responsable | Fecha |\n|---|---|---|\n'
