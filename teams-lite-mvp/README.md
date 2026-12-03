@@ -229,7 +229,15 @@ When colleagues also use AstroMeet, the **Equipo** tab of *Configuración* lets 
 - Each AstroMeet writes only its own file, `astromeet-equipo/<member id>.json`, in that folder, and reads everybody else's. Nobody ever writes another person's file. A file holds the person's name, the shared tasks (text, owner, date, priority, state, solution, meeting and place) and the changes the person made to colleagues' tasks.
 - In **Tareas**, a colleague's task whose owner is you shows with *Del equipo · de Bastián*, with *Todas las organizaciones* and with the new **Del equipo** filter. You can finish it, move it to another column and write its solution. Its owner, priority and description stay with its owner. It has no *Ver minuta*, because the minutes are on the owner's PC.
 - The owner's AstroMeet applies those changes to its own tasks, each change once. If two people change the same task, the latest change wins. Only the person a task names can change it.
-- AstroMeet syncs when Tareas refreshes and every minute while it is open. It never syncs while you edit a task or drag a card. A file that is still syncing or damaged is skipped until it is whole.
+- AstroMeet syncs when Tareas refreshes and every minute while it is open, even when another section is open. It never refreshes the board while you edit a task or drag a card. Equipo shows the last sync, or its error, and when each colleague's AstroMeet last wrote its file, so a colleague who stopped syncing stands out.
+- The sync is built for OneDrive and SharePoint:
+  - A file that is still syncing or damaged is skipped until it is whole. A damaged task is skipped on its own, and a damaged file never stops AstroMeet from opening.
+  - An OneDrive conflict copy (`<id>-PC.json`) counts once: the newest file of that person.
+  - A file OneDrive holds while it uploads is retried, and no temporary copy is left in the folder.
+  - What each shared task looked like, and since when, is kept in `team.json`, not read back from the folder. A missing or half-synced own file never makes a colleague's change lose.
+  - While the folder is away, a change of yours counts from when AstroMeet saw it (within a minute), not from when the folder came back.
+  - In OneDrive, choose «Mantener siempre en este dispositivo» on the folder, so the team's files are always downloaded.
+- The latest change is decided by each PC's clock. Keep Windows' time set automatically: a PC whose clock runs late can lose a change made just after a colleague's.
 - Names must match: your *Tu nombre en la transcripción* (in Grabar) must be how your colleagues' minutes name you. Names match ignoring case, accents and spacing; **Personas** helps the owner unify spellings. Without a name, nothing comes from the team, and both Equipo and Tareas say why.
 - **Dejar de compartir** removes your own file from the folder, so colleagues stop seeing your tasks, and forgets the folder.
 - Settings live in `data/team.json`, created when a folder is first chosen. It is part of the backup, so a PC restored from it keeps being the same member of the team.

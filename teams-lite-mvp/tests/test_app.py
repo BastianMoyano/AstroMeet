@@ -4687,6 +4687,15 @@ class TeamTasksUiTests(_DataDirUiCase):
         finally:
             window.close()
 
+    def test_a_damaged_team_file_never_keeps_the_app_from_opening(self):
+        (self.out / 'astromeet-equipo' / 'anidado.json').write_text('[' * 100000, encoding='utf-8')
+        window = self._window()
+        try:
+            window.side_nav.setCurrentRow(2)
+            self.assertEqual(['Migrar el CRM'], self._texts(window.tasks_page))
+        finally:
+            window.close()
+
     def test_without_her_name_the_section_says_why_nothing_comes_from_the_team(self):
         from teams_lite.speakers import save_local_name
         save_local_name(self.data, '')
@@ -4734,7 +4743,13 @@ class TeamSettingsUiTests(_DataDirUiCase):
             card.choose_folder = lambda: str(self.out)
             card.change_button.click()
             self.assertEqual(f'Carpeta: {self.out}', card.folder_label.text())
-            self.assertEqual('También en la carpeta: Ana.', card.members_label.text())
+            self.assertRegex(card.members_label.text(), r'^También en la carpeta: Ana \(\d\d/\d\d \d\d:\d\d\)\.$')
+            self.assertIn('Mantener siempre en este dispositivo', card.hint.text())  # OneDrive Files On-Demand
+            window.tasks_page.refresh()
+            self.assertRegex(card.sync_label.text(), r'^Última sincronización: \d\d/\d\d \d\d:\d\d$')
+            window.team_card.settings.folder = ''  # what the card shows when the folder goes away
+            window.tasks_page.team_synced.emit(datetime(2026, 12, 3, 12, tzinfo=timezone.utc), 'No se encuentra')
+            self.assertIn('No se encuentra', card.sync_label.text())
             items = [card.organization_list.item(row) for row in range(card.organization_list.count())]
             self.assertEqual([('Privada', False), ('Zenith', False)],
                              [(item.text(), item.checkState() == Qt.CheckState.Checked) for item in items])

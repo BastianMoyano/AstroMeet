@@ -2,6 +2,7 @@
 is there (team.py)."""
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
@@ -27,6 +28,15 @@ NO_NAME_TEXT = ("Escribe «Tu nombre en la transcripción» en Grabar: así sabe
                 "tuyas.")
 
 
+def _member_text(member: dict) -> str:
+    """A colleague and when their AstroMeet last wrote its file, e.g. "Ana (03/12 10:00)"."""
+    try:
+        when = datetime.fromisoformat(member["updated"]).astimezone()
+    except (ValueError, OverflowError, OSError):
+        return member["name"]
+    return f"{member['name']} ({when:%d/%m %H:%M})"
+
+
 class TeamCard(QFrame):
     """Shows and changes data/team.json; nothing is kept until a folder is chosen."""
 
@@ -46,13 +56,15 @@ class TeamCard(QFrame):
         title = QLabel("Equipo")
         title.setObjectName("sectionTitle")
         layout.addWidget(title)
-        hint = QLabel("Si tus compañeros también usan AstroMeet, elijan la misma carpeta compartida y sincronizada, "
-                      "como una de SharePoint o OneDrive. Cada AstroMeet escribe solo su propio archivo ahí y lee "
-                      "los de los demás: cada uno ve en Tareas las tareas que le dan las minutas compartidas, y "
-                      "puede marcarlas hechas, moverlas y escribir la solución.")
-        hint.setObjectName("fieldHint")
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
+        self.hint = QLabel("Si tus compañeros también usan AstroMeet, elijan la misma carpeta compartida y "
+                           "sincronizada, como una de SharePoint o OneDrive. Cada AstroMeet escribe solo su propio "
+                           "archivo ahí y lee los de los demás: cada uno ve en Tareas las tareas que le dan las "
+                           "minutas compartidas, y puede marcarlas hechas, moverlas y escribir la solución. En "
+                           "OneDrive, haz clic derecho en la carpeta y elige «Mantener siempre en este dispositivo», "
+                           "para que los archivos del equipo estén siempre descargados.")
+        self.hint.setObjectName("fieldHint")
+        self.hint.setWordWrap(True)
+        layout.addWidget(self.hint)
         row = QHBoxLayout()
         self.folder_label = QLabel()
         self.folder_label.setWordWrap(True)
@@ -69,6 +81,10 @@ class TeamCard(QFrame):
         self.members_label.setObjectName("sectionMeta")
         self.members_label.setWordWrap(True)
         layout.addWidget(self.members_label)
+        self.sync_label = QLabel()
+        self.sync_label.setObjectName("sectionMeta")
+        self.sync_label.setWordWrap(True)
+        layout.addWidget(self.sync_label)
         caption = QLabel("Organizaciones que comparten sus tareas (las demás quedan privadas)")
         caption.setObjectName("detailCaption")
         layout.addWidget(caption)
@@ -107,14 +123,25 @@ class TeamCard(QFrame):
             item.setCheckState(Qt.CheckState.Checked if shared else Qt.CheckState.Unchecked)
             self.organization_list.addItem(item)
         self.organization_list.blockSignals(False)
-        names = [member["name"] for member in read_members(self.settings)] if chosen else []
+        names = [_member_text(member) for member in read_members(self.settings)] if chosen else []
         self.members_label.setVisible(chosen)
         self.members_label.setText(f"También en la carpeta: {', '.join(names)}." if names
                                    else "Todavía no hay nadie más en la carpeta.")
+        self.sync_label.setVisible(chosen and bool(self.sync_label.text()))
         name = load_local_name(self.store.root)
         self.name_label.setText(
             f"Tus compañeros te ven como «{name}». Sus minutas deben nombrarte así para que veas tus tareas "
             "(Personas, en Tareas, ayuda a unificar cómo te escriben)." if person_key(name) else NO_NAME_TEXT)
+
+    def set_sync_status(self, when: datetime, error: str) -> None:
+        """What the last team sync did: when, and why it failed if it did."""
+        stamp = f"{when.astimezone():%d/%m %H:%M}"
+        self.sync_label.setText(f"No se pudo sincronizar ({stamp}): {error}" if error
+                                else f"Última sincronización: {stamp}")
+        self.sync_label.setObjectName("cardMetaOverdue" if error else "sectionMeta")  # the red of overdue tasks
+        self.sync_label.style().unpolish(self.sync_label)
+        self.sync_label.style().polish(self.sync_label)
+        self.sync_label.show()
 
     def _save(self, settings: TeamSettings) -> None:
         save_team_settings(self.store.root, settings)

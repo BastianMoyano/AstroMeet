@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -24,6 +25,8 @@ TEAM_FILE = "team.json"  # in the data folder: this install's team settings
 TEAM_DIR = "astromeet-equipo"  # inside the shared folder: one file per member
 VERSION = 1
 TEAM_MEETING = "equipo:"  # a team task's meeting_id starts with it, so it never names a local meeting
+WRITE_ATTEMPTS = 3  # OneDrive may hold the file for a moment while it uploads it
+RETRY_SECONDS = 0.2
 
 
 @dataclass
@@ -33,6 +36,9 @@ class TeamSettings:
     member_id: str = ""  # names this install's file in the shared folder
     changes: dict[str, dict] = field(default_factory=dict)  # task id -> {"state", "solution", "at"}: mine
     applied: dict[str, dict] = field(default_factory=dict)  # task id -> the colleague's change applied last
+    # task id -> {"state", "solution", "at"}: each shared task as this install last saw it, and since when. Kept
+    # here, not read back from the shared folder, which may be missing, half synced or not downloaded yet.
+    published: dict[str, dict] = field(default_factory=dict)
 
 
 def load_team_settings(data_root: str | Path) -> TeamSettings:
@@ -53,29 +59,52 @@ def load_team_settings(data_root: str | Path) -> TeamSettings:
         member_id=data["member_id"],
         changes=_changes(data.get("changes")),
         applied=_changes(data.get("applied")),
+        published=_changes(data.get("published")),
     )
 
 
 def save_team_settings(data_root: str | Path, settings: TeamSettings) -> None:
     data = {"folder": settings.folder, "organizations": settings.organizations, "member_id": settings.member_id,
-            "changes": settings.changes, "applied": settings.applied}
+            "changes": settings.changes, "applied": settings.applied, "published": settings.published}
     _write_json(Path(data_root) / TEAM_FILE, data)
 
 
+def _temporary(path: Path) -> Path:
+    return path.with_name(path.name + ".tmp")
+
+
 def _write_json(path: Path, data: dict) -> None:
-    """Replace a file atomically, so a reader or a sync never sees half of it."""
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    os.replace(temporary, path)
+    """Replace a file atomically, so a reader or a sync never sees half of it.
+
+    A file held by OneDrive while it uploads is retried; if it stays held, the error is raised and the
+    temporary file is removed, so no copy of the tasks is left behind in the shared folder.
+    """
+    temporary = _temporary(path)
+    try:
+        temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        for attempt in range(WRITE_ATTEMPTS):
+            try:
+                os.replace(temporary, path)
+                return
+            except PermissionError:
+                if attempt == WRITE_ATTEMPTS - 1:
+                    raise
+                time.sleep(RETRY_SECONDS)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
 
 
 def _moment(value) -> datetime | None:
-    """An ISO time with its zone; anything else is unreadable."""
+    """An ISO time with its zone that can be shown in local time; anything else is unreadable."""
     try:
         moment = datetime.fromisoformat(value) if isinstance(value, str) else None
-    except ValueError:
+        if moment is None or moment.tzinfo is None:
+            return None
+        moment.astimezone()  # e.g. year 1 at +14:00 has no local time
+    except (ValueError, OverflowError, OSError):
         return None
-    return moment if moment is not None and moment.tzinfo is not None else None
+    return moment
 
 
 def _stamp(now: datetime) -> str:
@@ -108,31 +137,20 @@ def _own_file(settings: TeamSettings) -> Path | None:
     return folder / f"{settings.member_id}.json" if folder else None
 
 
-def _published(settings: TeamSettings) -> dict[str, dict]:
-    """The tasks this install published last, by id."""
-    path = _own_file(settings)
-    member = _read_member(path) if path else None
-    return {task["id"]: task for task in member["tasks"]} if member else {}
-
-
 def task_id(member_id: str, task: MeetingTask) -> str:
     return f"{member_id}/{task.meeting_id}/{task.key}"
 
 
-def publish(store: Storage, settings: TeamSettings, name: str, now: datetime) -> Path | None:
-    """Write this install's file: its name, the shared organizations' tasks and its changes to colleagues' ones.
+def _snapshots(store: Storage, settings: TeamSettings, now: datetime) -> list[dict]:
+    """The shared organizations' tasks, each with when it last changed, as this install sees them now.
 
-    A task keeps the time it last changed. When it changed because a colleague's change was applied, that is
-    the time of the colleague's change, so a newer one they made meanwhile still wins. Returns the file, or
-    None when there is no shared folder.
+    A task keeps that time until its column or solution change. When they changed because a colleague's change
+    was applied, it is the time of the colleague's change, so a newer one they made meanwhile still wins;
+    otherwise it is when this install first saw the change (`now`, checked every minute while AstroMeet is
+    open). `settings.published` keeps the result.
     """
-    folder = _team_folder(settings)
-    if folder is None:
-        return None
-    folder.mkdir(exist_ok=True)
-    before = _published(settings)
     names = {organization["id"]: organization["name"] for organization in store.list_organizations()}
-    tasks = []
+    tasks, published = [], {}
     for organization in settings.organizations:
         if organization not in names:
             continue  # deleted since it was shared
@@ -143,25 +161,46 @@ def publish(store: Storage, settings: TeamSettings, name: str, now: datetime) ->
             project = task.project_id if task.manual else meeting_projects.get(task.meeting_id)
             place = names[organization] + (f" › {projects[project]}" if project in projects else "")
             identity = task_id(settings.member_id, task)
-            previous = before.get(identity)
-            if previous and (previous["state"], previous["solution"]) == (task.column, task.solution):
-                changed = previous["changed"]
-            elif (applied := settings.applied.get(identity)) and \
-                    (applied["state"], applied["solution"]) == (task.column, task.solution):
+            current = (task.column, task.solution)
+            before = settings.published.get(identity)
+            applied = settings.applied.get(identity)
+            if before and (before["state"], before["solution"]) == current:
+                changed = before["at"]
+            elif applied and (applied["state"], applied["solution"]) == current:
                 changed = applied["at"]
             else:
                 changed = _stamp(now)
+            published[identity] = {"state": task.column, "solution": task.solution, "at": changed}
             tasks.append({"id": identity, "text": task.text, "owner": task.owner, "due": task.due_date.isoformat(),
                           "due_estimated": task.due_estimated, "priority": task.priority, "state": task.column,
                           "solution": task.solution, "description": task.description, "meeting": task.title,
                           "meeting_day": task.meeting_day.isoformat() if task.meeting_day else "",
                           "place": place, "changed": changed})
+    if published != settings.published:
+        settings.published = published
+        save_team_settings(store.root, settings)
+    return tasks
+
+
+def publish(store: Storage, settings: TeamSettings, name: str, now: datetime) -> Path | None:
+    """Write this install's file: its name, the shared organizations' tasks and its changes to colleagues' ones.
+
+    Returns the file; None when no folder was chosen, or when it is not there right now (not synced): then
+    only what changed is noted, with its time, for the next time it is.
+    """
+    if not settings.folder:
+        return None
+    tasks = _snapshots(store, settings, now)
+    folder = _team_folder(settings)
+    if folder is None:
+        return None
+    folder.mkdir(exist_ok=True)
     path = folder / f"{settings.member_id}.json"
     data = {"version": VERSION, "member": settings.member_id, "name": name, "updated": _stamp(now),
             "tasks": tasks, "changes": settings.changes}
     try:
         old = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         old = None
     if isinstance(old, dict) and {**old, "updated": data["updated"]} == data:
         return path  # nothing new: the sync has nothing to upload
@@ -185,29 +224,41 @@ def _read_task(raw) -> dict | None:
 
 
 def _read_member(path: Path) -> dict | None:
-    """One member's file; None when it is unreadable, half synced or from another version."""
+    """One member's file; None when it is unreadable, half synced, damaged or from another version."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     if not (isinstance(data, dict) and data.get("version") == VERSION and isinstance(data.get("member"), str)
             and isinstance(data.get("name"), str) and isinstance(data.get("tasks"), list)):
         return None
     tasks = [task for raw in data["tasks"] if (task := _read_task(raw)) is not None]
-    return {"member": data["member"], "name": data["name"], "tasks": tasks, "changes": _changes(data.get("changes"))}
+    return {"member": data["member"], "name": data["name"], "tasks": tasks, "changes": _changes(data.get("changes")),
+            "updated": data.get("updated") if _moment(data.get("updated")) else ""}
 
 
 def read_members(settings: TeamSettings) -> list[dict]:
-    """Everyone else's files in the shared folder, by name; this install's own file is never one of them."""
+    """Everyone else's files in the shared folder, by name; this install's own file is never one of them.
+
+    A member with two files, such as an OneDrive conflict copy (`<id>-PC.json`), counts once: the newest.
+    """
     folder = _team_folder(settings)
     if folder is None or not folder.is_dir():
         return []
-    members = []
+    members: dict[str, dict] = {}
     for path in sorted(folder.glob("*.json")):
         member = _read_member(path)
-        if member and settings.member_id not in (member["member"], path.stem):
-            members.append(member)
-    return sorted(members, key=lambda member: person_key(member["name"]))
+        if not member or settings.member_id in (member["member"], path.stem):
+            continue
+        known = members.get(member["member"])
+        if known is None or _newer(member["updated"], known["updated"]):
+            members[member["member"]] = member
+    return sorted(members.values(), key=lambda member: person_key(member["name"]))
+
+
+def _newer(stamp: str, than: str) -> bool:
+    moment, other = _moment(stamp), _moment(than)
+    return moment is not None and (other is None or moment > other)
 
 
 def _latest(snapshots: list[dict]) -> dict:
@@ -267,7 +318,7 @@ def apply_changes(store: Storage, settings: TeamSettings, members: list[dict]) -
     """Apply colleagues' changes to this install's shared tasks: each change once, and only when it is newer
     than what was published. Returns (who, task, column) for each task changed."""
     lookup = people_lookup(load_people(store.root))
-    published = _published(settings)
+    published = settings.published
     result = []
     for organization in settings.organizations:
         for task in list_tasks(store, organization_id=organization):
@@ -280,7 +331,7 @@ def apply_changes(store: Storage, settings: TeamSettings, members: list[dict]) -
                 continue
             who, change = max(candidates, key=lambda candidate: _moment(candidate[1]["at"]))
             moment = _moment(change["at"])
-            newer_than = [settings.applied.get(identity, {}).get("at"), published.get(identity, {}).get("changed")]
+            newer_than = [settings.applied.get(identity, {}).get("at"), published.get(identity, {}).get("at")]
             if any(stamp and _moment(stamp) and moment <= _moment(stamp) for stamp in newer_than):
                 continue
             meeting_dir = store.root / task.meeting_id
@@ -298,14 +349,20 @@ def leave(data_root: str | Path, settings: TeamSettings) -> None:
     path = _own_file(settings)
     if path is not None:
         path.unlink(missing_ok=True)
+        _temporary(path).unlink(missing_ok=True)  # left by a write OneDrive kept locked
     settings.folder = ""
     save_team_settings(data_root, settings)
 
 
 def sync(store: Storage, settings: TeamSettings, name: str, now: datetime) -> tuple[list[dict], list]:
-    """Publish, apply colleagues' changes, and publish again what was applied. Returns (members, applied)."""
-    if publish(store, settings, name, now) is None:
+    """Publish, apply colleagues' changes, and publish again what was applied. Returns (members, applied).
+
+    Raises OSError when the chosen folder is not there or cannot be written; what changed is still noted.
+    """
+    if not settings.folder:
         return [], []
+    if publish(store, settings, name, now) is None:
+        raise FileNotFoundError(f"No se encuentra la carpeta del equipo: {settings.folder}")
     members = read_members(settings)
     applied = apply_changes(store, settings, members)
     if applied:

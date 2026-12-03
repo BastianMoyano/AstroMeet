@@ -856,6 +856,7 @@ class TasksPage(QWidget):
     open_meeting = Signal(str)
     astro_says = Signal(str)  # «Que lo diga Astro» in a task's panel
     copied = Signal(str)  # what to tell the user after "Copiar para Teams" or an export
+    team_synced = Signal(object, str)  # when the team folder was synced (aware datetime) and its error, if any
 
     def __init__(self, store: Storage, parent: QWidget | None = None):
         super().__init__(parent)
@@ -864,6 +865,7 @@ class TasksPage(QWidget):
         self.now = lambda: datetime.now(timezone.utc)  # when a change to a colleague's task is made
         self._team: list[MeetingTask] = []  # colleagues' shared tasks that are this person's
         self._team_name = ""
+        self._synced_team: list[MeetingTask] | None = None  # just synced by the timer, for the next refresh
         page_layout = QVBoxLayout(self)
         page_layout.setContentsMargins(32, 20, 32, 24)
         page_layout.setSpacing(14)
@@ -1117,18 +1119,29 @@ class TasksPage(QWidget):
     def _sync_team(self) -> tuple[list[MeetingTask], list]:
         """Publish this PC's shared tasks, apply colleagues' changes and read theirs: (my team tasks, applied).
 
-        Nothing happens until a team folder is chosen in Configuración; a folder that fails to sync only leaves
-        the team tasks as they were read.
+        Nothing happens until a team folder is chosen in Configuración. A sync that fails never breaks Tareas:
+        the team tasks stay as they could be read, and Configuración › Equipo shows the error.
         """
         settings = self._team_settings()
         if settings is None:
             return [], []
         self._team_name = load_local_name(self.store.root)
+        now, error = self.now(), ""
         try:
-            members, applied = sync_team(self.store, settings, self._team_name, self.now())
-        except OSError:  # the synced folder is busy or gone for now
-            members, applied = read_members(settings), []
-        return team_tasks(members, settings, self._team_name), applied
+            members, applied = sync_team(self.store, settings, self._team_name, now)
+        except Exception as exc:  # noqa: BLE001 - a shared folder must never break the board
+            error = str(exc) or type(exc).__name__
+            members, applied = [], []
+            try:
+                members = read_members(settings)
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            team = team_tasks(members, settings, self._team_name)
+        except Exception as exc:  # noqa: BLE001
+            team, error = list(self._team), error or str(exc) or type(exc).__name__
+        self.team_synced.emit(now, error)
+        return team, applied
 
     def sync_team(self) -> None:
         """The periodic team sync: show what changed, never while a task is being edited or dragged."""
@@ -1136,6 +1149,7 @@ class TasksPage(QWidget):
             return
         team, applied = self._sync_team()
         if applied or team != self._team:
+            self._synced_team = team  # refresh shows it without syncing again
             self.refresh()
 
     def refresh(self) -> None:
@@ -1143,7 +1157,8 @@ class TasksPage(QWidget):
         organization = _filter_value(self.organization_combo.currentData())
         project = _filter_value(self.project_combo.currentData()) if organization not in (ANY, None) else ANY
         tasks = [] if team_only else list_tasks(self.store, organization_id=organization, project_id=project)
-        self._team = self._sync_team()[0]
+        self._team = self._synced_team if self._synced_team is not None else self._sync_team()[0]
+        self._synced_team = None
         if organization is ANY and project is ANY:  # «Todas las organizaciones» or «Del equipo»
             tasks = tasks + self._team
         self._scope_tasks = tasks

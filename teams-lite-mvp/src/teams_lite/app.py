@@ -1763,6 +1763,7 @@ class MainWindow(QMainWindow):
         layout.addStretch(1)
         self.team_card.status.connect(self._set_status)
         self.team_card.changed.connect(self.tasks_page.reload_filters)  # its filter and the next sync use it
+        self.tasks_page.team_synced.connect(self.team_card.set_sync_status)
         return page
 
     def start_daily_backup(self) -> None:

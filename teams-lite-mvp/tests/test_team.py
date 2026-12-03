@@ -133,7 +133,7 @@ class PublishTests(TeamCase):
         self.assertEqual('2026-12-03T12:00:00+00:00', changed(at(12)))
 
 
-class ColleagueTests(TeamCase):
+class _Colleagues(TeamCase):
     """Bastián shares Zenith; Ana's AstroMeet, with its own data folder, sees and marks her tasks."""
 
     def setUp(self):
@@ -150,6 +150,9 @@ class ColleagueTests(TeamCase):
 
     def ana_tasks(self, name='Ana'):
         return team_tasks(read_members(self.ana), self.ana, name)
+
+
+class ColleagueTests(_Colleagues):
 
     def test_a_colleague_sees_only_the_shared_tasks_she_owns(self):
         tasks = self.ana_tasks('ÁNA')  # names match like people: case, accents and spacing aside
@@ -236,6 +239,93 @@ class ColleagueTests(TeamCase):
         (folder / 'notas.txt').write_text('hola', encoding='utf-8')
         self.assertEqual(['Bastián'], [member['name'] for member in read_members(self.ana)])
         self.assertEqual(2, len(self.ana_tasks()))
+
+
+
+class SyncRobustnessTests(_Colleagues):
+    """The shared folder is synced by OneDrive or SharePoint: files go missing, arrive half written, get locked
+    or are duplicated as conflict copies."""
+
+    def own_file(self):
+        return self.shared / TEAM_DIR / f'{self.bastian.member_id}.json'
+
+    def ana_marks_done(self, now):
+        record_change(self.theirs, self.ana, self.ana_tasks()[0], state='done', solution='', now=now)
+        publish(self.ana_store, self.ana, 'Ana', now)
+
+    def check_applied_after(self, damage):
+        self.ana_marks_done(at(11))
+        damage(self.own_file())  # e.g. restored from a backup before OneDrive brought the folder back
+        _members, applied = sync(self.store, self.bastian, 'Bastián', at(11, 1))
+        self.assertEqual([('Ana', 'Migrar el CRM', 'done')], applied)
+        self.assertEqual('done', self.ana_tasks()[0].column)
+
+    def test_a_change_is_applied_even_if_the_owners_own_file_went_missing(self):
+        self.check_applied_after(lambda path: path.unlink())
+
+    def test_a_change_is_applied_even_if_the_owners_own_file_is_half_synced(self):
+        self.check_applied_after(lambda path: path.write_text('{"version": 1, "ta', encoding='utf-8'))
+
+    def test_the_owners_move_counts_from_when_it_was_seen_even_while_the_folder_was_away(self):
+        from teams_lite.tasks import set_state
+        task = self.ana_tasks()[0]
+        set_state(self.store.root / task.team_id.split('/')[1], task.key, 'blocked')
+        folder = self.bastian.folder
+        self.bastian.folder = str(self.shared / 'desconectada')  # not synced right now
+        with self.assertRaises(OSError):
+            sync(self.store, self.bastian, 'Bastián', at(11))
+        self.bastian.folder = folder
+        self.ana_marks_done(at(11, 30))
+        _members, applied = sync(self.store, self.bastian, 'Bastián', at(12))
+        self.assertEqual([('Ana', 'Migrar el CRM', 'done')], applied)  # hers is newer than his 11:00 move
+
+    def test_a_conflict_copy_does_not_duplicate_a_colleague(self):
+        from teams_lite.tasks import set_state
+        copy = self.own_file().with_name(f'{self.bastian.member_id}-LAPTOP.json')
+        copy.write_bytes(self.own_file().read_bytes())  # the older version, as OneDrive keeps it
+        task = self.ana_tasks()[0]
+        set_state(self.store.root / task.team_id.split('/')[1], task.key, 'blocked')
+        publish(self.store, self.bastian, 'Bastián', at(12))
+        self.assertEqual(['Bastián'], [member['name'] for member in read_members(self.ana)])
+        self.assertEqual(['blocked', 'pending'], [task.column for task in self.ana_tasks()])  # the newest file
+
+    def test_damaged_files_are_skipped_without_breaking_anything(self):
+        folder = self.shared / TEAM_DIR
+        (folder / 'anidado.json').write_text('[' * 100000, encoding='utf-8')
+        data = json.loads(self.own_file().read_text(encoding='utf-8'))
+        data['member'], data['name'] = 'otro', 'Luis'
+        data['tasks'][0]['changed'] = '0001-01-01T00:00:00+14:00'  # no local time: this task is skipped
+        data['tasks'][0]['state'] = 'done'
+        (folder / 'otro.json').write_text(json.dumps(data), encoding='utf-8')
+        self.assertEqual(['Bastián', 'Luis'], [member['name'] for member in read_members(self.ana)])
+        self.assertEqual([('Bastián', 'Migrar el CRM'), ('Bastián', 'Enviar el acta'), ('Luis', 'Enviar el acta')],
+                         [(task.team_from, task.text) for task in self.ana_tasks()])
+
+    def test_a_locked_file_is_retried_and_never_leaves_a_temporary_behind(self):
+        from unittest import mock
+        import os
+        import teams_lite.team as team
+        real_replace, calls = os.replace, []
+
+        def busy_once(source, target):
+            calls.append(target)
+            if len(calls) == 1:
+                raise PermissionError('OneDrive is uploading it')
+            real_replace(source, target)
+
+        record_change(self.theirs, self.ana, self.ana_tasks()[0], state='done', solution='', now=at(11))
+        with mock.patch.object(team, 'RETRY_SECONDS', 0), mock.patch.object(team.os, 'replace', busy_once):
+            self.assertIsNotNone(publish(self.ana_store, self.ana, 'Ana', at(11)))
+        self.assertEqual(2, len(calls))
+        record_change(self.theirs, self.ana, self.ana_tasks()[0], state='progress', solution='', now=at(12))
+        with mock.patch.object(team, 'RETRY_SECONDS', 0), \
+                mock.patch.object(team.os, 'replace', side_effect=PermissionError('locked')):
+            with self.assertRaises(PermissionError):
+                publish(self.ana_store, self.ana, 'Ana', at(12))
+        self.assertEqual([], list((self.shared / TEAM_DIR).glob('*.tmp')))
+        (self.shared / TEAM_DIR / f'{self.ana.member_id}.json.tmp').write_text('{}', encoding='utf-8')
+        leave(self.theirs, self.ana)
+        self.assertEqual([], list((self.shared / TEAM_DIR).glob(f'{self.ana.member_id}*')))
 
 
 if __name__ == '__main__':
