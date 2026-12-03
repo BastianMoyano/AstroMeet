@@ -101,7 +101,7 @@ from .backup_ui import BackupCard
 from .followup import previous_filing
 from .hours_ui import HoursCard
 from .people import load_people
-from .tasks import list_tasks, meeting_day, meeting_recap
+from .tasks import list_tasks, meeting_day, meeting_recap, owners_due
 from .tasks_ui import TasksPage
 from .transcription import AudioSource, CapabilityError, export_transcript, transcribe_recordings
 from .updates import (
@@ -273,6 +273,19 @@ QLabel#cardMetaOverdue {
     color: #F87171;
     font-size: 12px;
     font-weight: 600;
+}
+QLabel#cardPriority_high {
+    color: #F7C948;
+    font-size: 12px;
+    font-weight: 600;
+}
+QLabel#cardPriority_normal {
+    color: #A9AFD6;
+    font-size: 12px;
+}
+QLabel#cardPriority_low {
+    color: #7D84B8;
+    font-size: 12px;
 }
 QToolButton#cardMenu, QToolButton#panelClose {
     border: none;
@@ -752,6 +765,13 @@ QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {
 QMessageBox {
     background: #12153F;
 }
+QDialog#addTaskDialog {
+    background: #12153F;
+}
+QDialog#addTaskDialog QLabel {
+    color: #CDD2F0;
+    font-size: 13px;
+}
 QPushButton#segmentButton {
     min-height: 30px;
     padding: 0 14px;
@@ -799,6 +819,15 @@ QComboBox {
 }
 QComboBox:disabled {
     color: #6E74A6;
+}
+QDateEdit {
+    min-height: 32px;
+    padding: 0 10px;
+    border: 1px solid #3A3F7A;
+    border-radius: 6px;
+    background: #0A1030;
+    color: #EEF0FF;
+    font-size: 13px;
 }
 QComboBox QLineEdit {
     min-height: 0;
@@ -1357,17 +1386,20 @@ class MainWindow(QMainWindow):
         self._warn_overdue_tasks(now.date())
 
     @staticmethod
-    def _task_notice(due: int, overdue: int) -> str | None:
-        """ "Hoy vencen 2 tareas y hay 1 vencida. Están en Tareas.", for every task, whoever it belongs to."""
+    def _task_notice(due: int, overdue: int, owners: str = "") -> str | None:
+        """ "Hoy vencen 2 tareas y hay 1 vencida. Ana tiene 1 para hoy; […]. Están en Tareas.", for every task,
+        whoever it belongs to; `owners` says whose they are (owners_due)."""
         if due and overdue:
-            return (f"Hoy {'vence 1 tarea' if due == 1 else f'vencen {due} tareas'} y hay "
-                    f"{'1 vencida' if overdue == 1 else f'{overdue} vencidas'}. Están en Tareas.")
-        if due:
-            return "Hoy vence 1 tarea. Está en Tareas." if due == 1 else f"Hoy vencen {due} tareas. Están en Tareas."
-        if overdue:
-            return ("Tienes 1 tarea vencida. Está en Tareas." if overdue == 1
-                    else f"Tienes {overdue} tareas vencidas. Están en Tareas.")
-        return None
+            said = (f"Hoy {'vence 1 tarea' if due == 1 else f'vencen {due} tareas'} y hay "
+                    f"{'1 vencida' if overdue == 1 else f'{overdue} vencidas'}.")
+        elif due:
+            said = "Hoy vence 1 tarea." if due == 1 else f"Hoy vencen {due} tareas."
+        elif overdue:
+            said = "Tienes 1 tarea vencida." if overdue == 1 else f"Tienes {overdue} tareas vencidas."
+        else:
+            return None
+        where = "Está en Tareas." if due + overdue == 1 else "Están en Tareas."
+        return " ".join(part for part in (said, owners, where) if part)
 
     def _warn_overdue_tasks(self, today: date | None = None) -> None:
         """Say how many tasks are due today and overdue, in the status line and through Astro; nothing when none."""
@@ -1379,7 +1411,7 @@ class MainWindow(QMainWindow):
             print(f"Task notice: {exc}", file=sys.stderr)
             return
         message = self._task_notice(sum(task.due_date == today for task in pending),
-                                    sum(task.is_overdue(today) for task in pending))
+                                    sum(task.is_overdue(today) for task in pending), owners_due(pending, today))
         if message is None:
             return
         self._set_status(message, tone="warning")
@@ -1496,6 +1528,7 @@ class MainWindow(QMainWindow):
         self.tasks_page = TasksPage(self.store)
         self.tasks_page.open_meeting.connect(self.open_task_meeting)
         self.tasks_page.copied.connect(lambda message: self._set_status(message, tone="success"))
+        self.tasks_page.astro_says.connect(self._say_about_task)
         self.admin_page = self._build_admin_page()
         self.backups_page = self._build_backups_page()
         self.mascot_page = self._build_mascot()
@@ -1709,6 +1742,13 @@ class MainWindow(QMainWindow):
         self.mascot_page.set_sprite_problems(problems, any(a.source != "placeholder" for a in animations.values()))
         self.mascot_page.preview.show_animation(settings.character.capitalize(), animations[AstroState.IDLE])
         self._mascot_character = settings.character
+
+    def _say_about_task(self, text: str) -> None:
+        """«Que lo diga Astro» in Tareas: in Astro's bubble, or in the status line while Astro is hidden."""
+        if self.mascot_page.settings().enabled:
+            self._astro_safely(self.mascot.say, text)
+        else:
+            self._set_status(text)
 
     def _astro_safely(self, action, *args, **kwargs) -> None:
         """Astro only mirrors what happened: a failure in it must never affect recording."""

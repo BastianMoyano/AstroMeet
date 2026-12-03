@@ -4,6 +4,8 @@ The minutes ask the AI for a "Tareas" table with the columns Tarea, Responsable 
 What changes by hand (done or not, board column, a new owner, its solution and the day it was finished) is
 kept in each meeting's folder, so it travels with the meeting.
 A task without a readable date is due DEFAULT_BUSINESS_DAYS after its meeting, as follow-ups usually are.
+Tasks added by hand live in MANUAL_DIR in the data folder (so backups carry them): MANUAL_FILE lists them and
+their own tasks.json keeps their status, as a meeting's does.
 """
 from __future__ import annotations
 
@@ -11,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -25,7 +28,13 @@ TASKS_FILE = "tasks.json"
 # The Kanban columns of Tareas, in order. A task's own column (`state` in tasks.json) only holds while it is
 # not done: checking it moves it to Hechas, and unchecking brings it back to the column it was in.
 BOARD_STATES = ("pending", "progress", "blocked", "done")
+# Most urgent first: each column lists Alta, then Media (the default, never written down), then Baja.
+PRIORITIES = ("high", "normal", "low")
+PRIORITY_NAMES = {"high": "Alta", "normal": "Media", "low": "Baja"}
 DEFAULT_BUSINESS_DAYS = 5
+MANUAL_DIR = "manual-tasks"  # meeting folders always start with their date, so it never names a meeting
+MANUAL_FILE = "added.json"
+MANUAL_TITLE = "Agregada a mano"  # where a task added by hand says it comes from, instead of a meeting
 _MONTHS = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
            "noviembre", "diciembre")
 _WEEKDAYS = ("lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo")
@@ -60,7 +69,17 @@ class MeetingTask:
     meeting_day: date | None = None  # the local day its meeting started
     state: str = "pending"  # its board column while not done: pending, progress or blocked
     solution: str = ""  # how it was solved, written by hand
+    priority: str = "normal"  # one of PRIORITIES
+    description: str = ""  # more detail than the one-line task, written by hand
     done_on: date | None = None  # the day it was finished (its meeting's day when that was not kept); None if not done
+    manual: bool = False  # added by hand: meeting_id is MANUAL_DIR, meeting_day the day it was added
+    organization_id: str | None = None  # a task added by hand is filed here; a meeting's task, with its meeting
+    project_id: str | None = None
+
+    @property
+    def place_key(self) -> str:
+        """What its place (Organización › Proyecto) is looked up by: its meeting, or itself when added by hand."""
+        return f"{MANUAL_DIR}/{self.key}" if self.manual else self.meeting_id
 
     @property
     def column(self) -> str:
@@ -189,6 +208,8 @@ class _Status:
     owner: dict[str, str] = field(default_factory=dict)  # a new owner; missing means the minutes' one
     solution: dict[str, str] = field(default_factory=dict)
     done_on: dict[str, str] = field(default_factory=dict)  # ISO day it was checked
+    priority: dict[str, str] = field(default_factory=dict)  # Alta or Baja; missing means Media
+    description: dict[str, str] = field(default_factory=dict)
 
 
 def _texts(raw) -> dict[str, str]:
@@ -211,8 +232,9 @@ def _load_status(meeting_dir: str | Path) -> _Status:
         return {key for key in raw if isinstance(key, str)} if isinstance(raw, list) else set()
 
     states = {key: state for key, state in _texts(data.get("state")).items() if state in ("progress", "blocked")}
+    priorities = {key: value for key, value in _texts(data.get("priority")).items() if value in ("high", "low")}
     return _Status(keys("done"), keys("reopened"), states, _texts(data.get("owner")), _texts(data.get("solution")),
-                   _texts(data.get("done_on")))
+                   _texts(data.get("done_on")), priorities, _texts(data.get("description")))
 
 
 def _save(meeting_dir: str | Path, status: _Status) -> None:
@@ -220,7 +242,7 @@ def _save(meeting_dir: str | Path, status: _Status) -> None:
     data: dict[str, object] = {"done": sorted(status.done)}
     if status.reopened:
         data["reopened"] = sorted(status.reopened)
-    for name in ("state", "owner", "solution", "done_on"):
+    for name in ("state", "owner", "solution", "done_on", "priority", "description"):
         values = getattr(status, name)
         if values:
             data[name] = dict(sorted(values.items()))
@@ -283,6 +305,13 @@ def set_state(meeting_dir: str | Path, key: str, state: str, *, on: date | None 
     _save(meeting_dir, status)
 
 
+def _forget(status: _Status, key: str) -> None:
+    status.done.discard(key)
+    status.reopened.discard(key)
+    for values in (status.state, status.owner, status.solution, status.done_on, status.priority, status.description):
+        values.pop(key, None)
+
+
 def _set_text(meeting_dir: str | Path, name: str, key: str, text: str) -> None:
     status = _load_status(meeting_dir)
     values = getattr(status, name)
@@ -303,6 +332,18 @@ def set_solution(meeting_dir: str | Path, key: str, solution: str) -> None:
     _set_text(meeting_dir, "solution", key, solution)
 
 
+def set_description(meeting_dir: str | Path, key: str, description: str) -> None:
+    """Keep more detail about one task; a blank one removes it."""
+    _set_text(meeting_dir, "description", key, description)
+
+
+def set_priority(meeting_dir: str | Path, key: str, priority: str) -> None:
+    """Set one task's priority (PRIORITIES); Media is the default, so it removes the saved one."""
+    if priority not in PRIORITIES:
+        raise ValueError(f"Unknown priority: {priority}")
+    _set_text(meeting_dir, "priority", key, "" if priority == "normal" else priority)
+
+
 _DONE_WORDS = {"realizado", "realizada", "hecho", "hecha", "completado", "completada", "terminado", "terminada"}
 
 
@@ -312,10 +353,91 @@ def completed_in_minutes(due_text: str) -> bool:
     return bool(words) and words[0] in _DONE_WORDS
 
 
+def _load_added(data_root: Path) -> list[dict]:
+    """The tasks added by hand, in the order they were added; a missing or damaged file means none."""
+    try:
+        data = json.loads((data_root / MANUAL_DIR / MANUAL_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    entries = data.get("tasks") if isinstance(data, dict) else None
+    added = []
+    for entry in entries if isinstance(entries, list) else []:
+        if not (isinstance(entry, dict) and all(isinstance(entry.get(name), str) and entry[name]
+                                                for name in ("id", "text", "due", "created"))):
+            continue
+        try:
+            date.fromisoformat(entry["due"]), date.fromisoformat(entry["created"])
+        except ValueError:
+            continue
+        added.append(entry)
+    return added
+
+
+def _save_added(data_root: Path, entries: list[dict]) -> None:
+    folder = data_root / MANUAL_DIR
+    folder.mkdir(exist_ok=True)
+    temp = folder / (MANUAL_FILE + ".tmp")
+    temp.write_text(json.dumps({"tasks": entries}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(temp, folder / MANUAL_FILE)
+
+
+def add_manual_task(store: Storage, text: str, owner: str, due: date, *, organization_id: str | None = None,
+                    project_id: str | None = None, today: date | None = None) -> str:
+    """Add a task that came up outside a meeting; returns its key. A project needs its organization."""
+    text = " ".join(text.split())
+    if not text:
+        raise ValueError("A task needs its text")
+    if project_id is not None and organization_id is None:
+        raise ValueError("A project belongs to an organization")
+    key = "m-" + uuid.uuid4().hex[:12]
+    entries = _load_added(store.root)
+    entries.append({"id": key, "text": text, "owner": " ".join(owner.split()), "due": due.isoformat(),
+                    "organization_id": organization_id, "project_id": project_id,
+                    "created": (today or date.today()).isoformat()})
+    _save_added(store.root, entries)
+    return key
+
+
+def delete_manual_task(store: Storage, key: str) -> None:
+    """Remove a task added by hand, with everything kept about it."""
+    _save_added(store.root, [entry for entry in _load_added(store.root) if entry["id"] != key])
+    folder = store.root / MANUAL_DIR
+    status = _load_status(folder)
+    _forget(status, key)
+    _save(folder, status)
+
+
+def _placed(value, wanted) -> bool:
+    return wanted is ANY or value == wanted
+
+
+def _manual_tasks(store: Storage, lookup: dict[str, str], organization_id, project_id) -> list[MeetingTask]:
+    """The tasks added by hand filed in a place (ANY ignores a filter, None is the Cofre or no project)."""
+    folder = store.root / MANUAL_DIR
+    status = _load_status(folder)
+    tasks = []
+    for entry in reversed(_load_added(store.root)):  # newest added first
+        organization, project = entry.get("organization_id"), entry.get("project_id")
+        if not (_placed(organization, organization_id) and _placed(project, project_id)):
+            continue
+        key, owner, created = entry["id"], str(entry.get("owner") or ""), date.fromisoformat(entry["created"])
+        done = key in status.done
+        said = status.owner.get(key, owner)
+        tasks.append(MeetingTask(MANUAL_DIR, MANUAL_TITLE, entry["text"], lookup.get(person_key(said), said), "",
+                                 key, done, date.fromisoformat(entry["due"]), False, owner_said=owner,
+                                 meeting_day=created, state=status.state.get(key, "pending"),
+                                 solution=status.solution.get(key, ""), priority=status.priority.get(key, "normal"),
+                                 description=status.description.get(key, ""),
+                                 done_on=_finished_on(status.done_on.get(key), created) if done else None,
+                                 manual=True, organization_id=organization, project_id=project))
+    return tasks
+
+
 def list_tasks(store: Storage, *, organization_id=ANY, project_id=ANY) -> list[MeetingTask]:
-    """Tasks of the meetings filed in a place (ANY ignores a filter), newest meeting first."""
-    result: list[MeetingTask] = []
+    """Tasks of a place (ANY ignores a filter): those added by hand, newest first, then the meetings' ones,
+    newest meeting first."""
     lookup = people_lookup(load_people(store.root))
+    result = _manual_tasks(store, lookup, organization_id, project_id)
     for meeting in store.list_meetings(organization_id=organization_id, project_id=project_id):
         result.extend(_meeting_tasks(store, meeting, lookup) or [])
     return result
@@ -344,6 +466,8 @@ def _meeting_tasks(store: Storage, meeting: dict, lookup: dict[str, str] | None 
                                  task.due, key, done, *due_date(task.due, day), completed_in_meeting=completed,
                                  owner_said=task.owner, meeting_day=day, state=status.state.get(key, "pending"),
                                  solution=status.solution.get(key, ""),
+                                 priority=status.priority.get(key, "normal"),
+                                 description=status.description.get(key, ""),
                                  done_on=_finished_on(status.done_on.get(key), day) if done else None))
     return tasks
 
@@ -398,6 +522,82 @@ def _decisions_said(store: Storage, meeting: dict) -> str:
     if len(decisions) > RECAP_DECISIONS:
         said += f" y {len(decisions) - RECAP_DECISIONS} más"
     return said + "."
+
+
+_SHORT_WEEKDAYS = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
+
+
+def task_context(task: MeetingTask, tasks: list[MeetingTask], today: date) -> list[str]:
+    """What Astro says about a task, worked out here from `tasks` (no AI): how soon it is due or how late,
+    how much else its owner and its meeting have pending, and what is missing (an owner, a solution)."""
+    if task.done:
+        if task.completed_in_meeting:
+            said = ["Se hizo en la reunión."]
+        else:
+            day = task.done_on or today
+            said = [f"Terminada el {_SHORT_WEEKDAYS[day.weekday()]} {day:%d/%m}"
+                    + (f"/{day:%Y}" if day.year != today.year else "") + "."]
+        if not task.solution:
+            said.append("Falta anotar cómo se resolvió.")
+        return said
+    days = (task.due_date - today).days
+    if days < 0:
+        when = "Venció ayer." if days == -1 else f"Venció hace {-days} días."
+    elif days == 0:
+        when = "Vence hoy."
+    elif days == 1:
+        when = "Vence mañana."
+    else:
+        when = f"Vence en {days} días."
+    if task.due_estimated:
+        when = when[:-1] + " (fecha estimada)."
+    said = [when]
+    others = [other for other in tasks
+              if not other.done and (other.meeting_id, other.key) != (task.meeting_id, task.key)]
+    if not task.owner:
+        said.append("No tiene responsable: elige uno arriba.")
+    else:
+        mine = [other for other in others if person_key(other.owner) == person_key(task.owner)]
+        late = sum(other.is_overdue(today) for other in mine)
+        if mine:
+            said.append(f"{task.owner} tiene {_count(len(mine), 'pendiente más', 'pendientes más')}"
+                        + (f", {_count(late, 'vencida', 'vencidas')}" if late else "") + ".")
+        else:
+            said.append(f"Es la única pendiente de {task.owner}.")
+    if not task.manual:
+        meeting = sum(other.meeting_id == task.meeting_id and not other.manual for other in others)
+        said.append(f"Su reunión dejó {_count(meeting, 'pendiente más', 'pendientes más')}." if meeting
+                    else "Es lo único que su reunión dejó pendiente.")
+    if task.state == "blocked" and not task.description:
+        said.append("Está bloqueada: anota en la descripción qué la frena.")
+    return said
+
+
+NOTICE_OWNERS = 3  # Astro's bubble stays readable: the rest are counted
+
+
+def owners_due(tasks: list[MeetingTask], today: date) -> str:
+    """Whose tasks are due today or overdue, as "Luis tiene 1 para hoy y 2 vencidas; Ana, 1 vencida.".
+
+    Most tasks first, then by name, at most NOTICE_OWNERS of them ("y 2 personas más"); a task without an
+    owner last. Owners are matched like people (case, accents, spacing). Empty when nothing is due.
+    """
+    counts: dict[str, list] = {}  # owner key: [name as first written, due today, overdue]
+    for task in tasks:
+        due, late = not task.done and task.due_date == today, task.is_overdue(today)
+        if due or late:
+            entry = counts.setdefault(person_key(task.owner), [task.owner or "Sin responsable", 0, 0])
+            entry[1] += due
+            entry[2] += late
+    ranked = sorted(counts.items(), key=lambda item: (-(item[1][1] + item[1][2]), item[0] == "", item[0]))
+    parts = []
+    for index, (_key, (name, due, late)) in enumerate(ranked[:NOTICE_OWNERS]):
+        said = " y ".join(part for part in (f"{due} para hoy" if due else "",
+                                             _count(late, "vencida", "vencidas") if late else "") if part)
+        parts.append(f"{name} tiene {said}" if index == 0 else f"{name}, {said}")
+    if len(ranked) > NOTICE_OWNERS:
+        parts.append("y " + _count(len(ranked) - NOTICE_OWNERS, "persona más", "personas más"))
+    return "; ".join(parts) + "." if parts else ""
 
 
 def _count(number: int, singular: str, plural: str) -> str:
