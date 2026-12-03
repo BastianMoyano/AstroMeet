@@ -4586,5 +4586,118 @@ class TasksSectionUiTests(_DataDirUiCase):
             window.close()
 
 
+
+class TeamTasksUiTests(_DataDirUiCase):
+    """Bastián's AstroMeet (self.other) shares Zenith through a folder (self.out); this window is Ana's."""
+
+    def setUp(self):
+        super().setUp()
+        from datetime import datetime, timezone
+        from teams_lite.speakers import save_local_name
+        from teams_lite.team import load_team_settings, publish, save_team_settings
+        self.at = lambda hour, minute=0: datetime(2026, 12, 3, hour, minute, tzinfo=timezone.utc)
+        self.owner = Storage(self.other)
+        zenith = self.owner.create_organization('Zenith')
+        self.owner_meeting = self.owner.create_meeting('Daily CRM', organization_id=zenith)
+        self.owner.finish_meeting(self.owner_meeting)
+        self._minutes('| Migrar el CRM | Ana | 04/12/2026 |\n| Llamar al cliente | Luis | 04/12/2026 |\n')
+        self.owner_team = load_team_settings(self.other)
+        self.owner_team.folder, self.owner_team.organizations = str(self.out), [zenith]
+        save_team_settings(self.other, self.owner_team)
+        publish(self.owner, self.owner_team, 'Bastián', self.at(10))
+        save_local_name(self.data, 'Ana')
+        mine = load_team_settings(self.data)
+        mine.folder = str(self.out)
+        save_team_settings(self.data, mine)
+
+    def _minutes(self, rows):
+        (self.other / self.owner_meeting / 'minutes.md').write_text(TasksSectionUiTests.TABLE + rows, encoding='utf-8')
+
+    def _window(self):
+        window = super()._window()
+        window.tasks_page.today = lambda: date(2026, 12, 3)
+        window.tasks_page.now = lambda: self.at(11)
+        return window
+
+    @staticmethod
+    def _texts(page, state='pending'):
+        return [card.task.text for card in page.columns[state].cards]
+
+    def test_a_colleagues_shared_task_shows_as_hers_and_she_can_mark_it(self):
+        from teams_lite.tasks import list_tasks
+        from teams_lite.team import apply_changes, load_team_settings, read_members
+        window = self._window()
+        try:
+            window.side_nav.setCurrentRow(2)
+            page = window.tasks_page
+            self.assertEqual(['Migrar el CRM'], self._texts(page))
+            card = TasksSectionUiTests._card(page, 'Migrar el CRM')
+            self.assertEqual('Del equipo · de Bastián', card.team_label.text())
+            self.assertEqual([], [action.text() for action in card.menu.actions()
+                                  if action.text() in ('Ver minuta', 'Eliminar tarea')])  # minutes are on his PC
+
+            page.organization_combo.setCurrentIndex(page.organization_combo.findText('Del equipo'))
+            self.assertEqual(['Migrar el CRM'], self._texts(page))
+
+            TasksSectionUiTests._card(page, 'Migrar el CRM').check.setChecked(True)
+            self.assertEqual(['Migrar el CRM'], self._texts(page, 'done'))
+            TasksSectionUiTests._card(page, 'Migrar el CRM').clicked.emit()
+            detail = page.detail
+            self.assertEqual('Del equipo · de Bastián', detail.heading.text())
+            self.assertEqual('Zenith', detail.place_value.text())
+            self.assertFalse(detail.owner_combo.isEnabled())  # owner, priority and description stay his
+            self.assertFalse(detail.priority_combo.isEnabled())
+            self.assertTrue(detail.description_input.isReadOnly())
+            self.assertTrue(detail.open_button.isHidden())
+            detail.solution_input.setPlainText('Migrado con el script')
+            detail.save_button.click()
+            self.assertEqual([{'state': 'done', 'solution': 'Migrado con el script',
+                               'at': '2026-12-03T11:00:00+00:00'}],
+                             list(load_team_settings(self.data).changes.values()))
+        finally:
+            window.close()
+
+        self.assertEqual([('Ana', 'Migrar el CRM', 'done')],
+                         apply_changes(self.owner, self.owner_team, read_members(self.owner_team)))
+        task = next(task for task in list_tasks(self.owner) if task.text == 'Migrar el CRM')
+        self.assertEqual((True, 'Migrado con el script'), (task.done, task.solution))
+
+    def test_the_team_syncs_every_minute_without_losing_her_edits(self):
+        from teams_lite.team import publish
+        window = self._window()
+        try:
+            window.side_nav.setCurrentRow(2)
+            page = window.tasks_page
+            self.assertEqual(60_000, window.team_timer.interval())
+            self.assertTrue(window.team_timer.isActive())
+            self._minutes('| Migrar el CRM | Ana | 04/12/2026 |\n| Enviar el acta | Ana | 07/12/2026 |\n')
+            publish(self.owner, self.owner_team, 'Bastián', self.at(12))
+            TasksSectionUiTests._card(page, 'Migrar el CRM').clicked.emit()
+            page.detail.solution_input.setPlainText('a medias')
+            window.team_timer.timeout.emit()
+            self.assertEqual(['Migrar el CRM'], self._texts(page))  # not while she edits
+            self.assertEqual('a medias', page.detail.solution_input.toPlainText())
+            page.detail.drop_edits()
+            page.close_detail()
+            window.team_timer.timeout.emit()
+            self.assertEqual(['Migrar el CRM', 'Enviar el acta'], self._texts(page))
+        finally:
+            window.close()
+
+    def test_without_her_name_the_section_says_why_nothing_comes_from_the_team(self):
+        from teams_lite.speakers import save_local_name
+        save_local_name(self.data, '')
+        window = self._window()
+        try:
+            window.side_nav.setCurrentRow(2)
+            page = window.tasks_page
+            self.assertEqual([], [card.task.text for column in page.columns.values() for card in column.cards])
+            page.organization_combo.setCurrentIndex(page.organization_combo.findText('Del equipo'))
+            self.assertIs(page.stack.currentWidget(), page.empty_state)
+            self.assertIn('Tu nombre en la transcripción', page.empty_state.text())
+        finally:
+            window.close()
+
+
 if __name__ == '__main__':
     unittest.main()

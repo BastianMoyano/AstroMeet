@@ -1395,6 +1395,9 @@ class MainWindow(QMainWindow):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._refresh)
         self.timer.start(2_000)
+        self.team_timer = QTimer(self)  # colleagues' changes arrive, and this PC's go out, while AstroMeet is open
+        self.team_timer.timeout.connect(self.tasks_page.sync_team)
+        self.team_timer.start(60_000)
         self._call_watcher = CallWatcher()
         self._call_end_watcher = CallEndWatcher()
         self._placeholder_title: tuple[str, str] | None = None  # (meeting, title) waiting for the Teams subject

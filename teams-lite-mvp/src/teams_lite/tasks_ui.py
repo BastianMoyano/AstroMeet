@@ -5,7 +5,7 @@ Selecting a task or a decision opens its detail in a side panel, without leaving
 from __future__ import annotations
 
 import html
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from PySide6.QtCore import QDate, QMimeData, QPoint, Qt, Signal
@@ -39,6 +39,9 @@ from .library_ui import NO_PROJECT_LABEL, VAULT_LABEL
 from .people import load_people, person_key
 from .people_ui import PeopleDialog
 from .room import EmptyState, SectionHeader
+from .speakers import load_local_name
+from .team import TEAM_FILE, load_team_settings, read_members, record_change, team_tasks
+from .team import sync as sync_team
 from .storage import ANY, Storage
 from .tasks import (
     BOARD_STATES,
@@ -62,6 +65,10 @@ from .tasks import (
 
 _ALL = "__all__"
 _NONE = "__none__"
+_TEAM = "__team__"  # «Del equipo»: only colleagues' shared tasks
+TEAM_FILTER_LABEL = "Del equipo"
+NO_NAME_TEAM_TEXT = ("Para ver las tareas que te dan tus compañeros, escribe «Tu nombre en la transcripción» en "
+                     "Grabar, tal como te nombran sus minutas.")
 TASK_MIME = "application/x-astromeet-task"  # "<meeting id>\x1f<task key>", dragged between columns
 COLUMN_TITLES = {"pending": "Pendientes", "progress": "En progreso", "blocked": "Bloqueadas", "done": "Hechas"}
 STATE_NAMES = {"pending": "Pendiente", "progress": "En progreso", "blocked": "Bloqueada", "done": "Hecha"}
@@ -76,7 +83,7 @@ DONE_RANGES = (("Últimos 7 días", 7), ("Últimos 30 días", 30), ("Todas", 0))
 
 
 def _filter_value(data):
-    return ANY if data == _ALL else None if data == _NONE else data
+    return ANY if data in (_ALL, _TEAM) else None if data == _NONE else data
 
 
 def _short_day(day: date, today: date) -> str:
@@ -255,6 +262,11 @@ class _ClickableCard(QFrame):
         self.double_clicked.emit()
 
 
+def team_caption(task: MeetingTask) -> str:
+    """Where a colleague's shared task comes from, e.g. "Del equipo · de Bastián"."""
+    return f"Del equipo · de {task.team_from}"
+
+
 class TaskCard(_ClickableCard):
     """One task on the board: check it to finish it, click it for its detail, drag it to another column."""
 
@@ -262,6 +274,7 @@ class TaskCard(_ClickableCard):
     done_toggled = Signal(bool)
     open_requested = Signal()
     delete_requested = Signal()  # a task added by hand
+    dragging = False  # a card is being dragged right now
 
     def __init__(self, task: MeetingTask, today: date, parent: QWidget | None = None):
         super().__init__(parent)
@@ -284,17 +297,18 @@ class TaskCard(_ClickableCard):
         self.menu_button = QToolButton()
         self.menu_button.setObjectName("cardMenu")
         self.menu_button.setText("⋯")
-        self.menu_button.setToolTip("Mover a otra columna o ver la minuta")
+        self.menu_button.setToolTip("Mover a otra columna" if task.team_id else "Mover a otra columna o ver la minuta")
         self.menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.menu = QMenu(self.menu_button)
         for state in BOARD_STATES:
             action = self.menu.addAction(f"Mover a {COLUMN_TITLES[state]}")
             action.setEnabled(state != task.column)
             action.triggered.connect(lambda _checked=False, state=state: self.move_requested.emit(state))
-        self.menu.addSeparator()
         if task.manual:
+            self.menu.addSeparator()
             self.menu.addAction("Eliminar tarea").triggered.connect(lambda _checked=False: self.delete_requested.emit())
-        else:
+        elif not task.team_id:  # a colleague's minutes are on their PC
+            self.menu.addSeparator()
             self.menu.addAction("Ver minuta").triggered.connect(lambda _checked=False: self.open_requested.emit())
         self.menu_button.setMenu(self.menu)
         top.addWidget(self.menu_button, 0, Qt.AlignmentFlag.AlignTop)
@@ -307,7 +321,8 @@ class TaskCard(_ClickableCard):
         if task.is_overdue(today):
             self.due_label.setObjectName("cardMetaOverdue")
         self.meeting_label = _meta_row(layout, "video", task.title)
-        if not task.manual:  # it has no minutes to open
+        self.team_label = _meta_row(layout, "network", team_caption(task)) if task.team_id else None
+        if not (task.manual or task.team_id):  # it has no minutes to open here
             self.double_clicked.connect(self.open_requested.emit)
         self._press: QPoint | None = None
 
@@ -328,7 +343,11 @@ class TaskCard(_ClickableCard):
         drag.setMimeData(mime)
         drag.setPixmap(self.grab())
         drag.setHotSpot(QPoint(24, 18))
-        drag.exec(Qt.DropAction.MoveAction)
+        TaskCard.dragging = True  # the board must not be rebuilt under the drag (the team sync waits)
+        try:
+            drag.exec(Qt.DropAction.MoveAction)
+        finally:
+            TaskCard.dragging = False
 
 
 class KanbanColumn(QFrame):
@@ -704,8 +723,12 @@ class DetailPanel(QFrame):
         self.context_value.setText(" ".join(context))
         self._update_save()
         self._meeting_id = task.meeting_id
-        self.heading.setText("Detalle de tarea")
-        self.heading_icon.setPixmap(_icon("list", "#B9A4FF", 18))
+        team = bool(task.team_id)
+        self.heading.setText(team_caption(task) if team else "Detalle de tarea")
+        self.heading_icon.setPixmap(_icon("network" if team else "list", "#B9A4FF", 18))
+        self.owner_combo.setEnabled(not team)  # a colleague's task: only its column and solution are hers to change
+        self.priority_combo.setEnabled(not team)
+        self.description_input.setReadOnly(team)
         self.title.setText(task.text)
         self.state_pill.setText(STATE_NAMES[task.column])
         self.state_pill.setProperty("state", task.column)
@@ -717,7 +740,7 @@ class DetailPanel(QFrame):
         self.meeting_value.setText(task.title + day)
         self.place_value.setText(place)
         self._show_rows(task=True)
-        self.open_button.setVisible(not task.manual)
+        self.open_button.setVisible(not (task.manual or team))
         self.copy_button.show()
         self.show()
 
@@ -838,6 +861,9 @@ class TasksPage(QWidget):
         super().__init__(parent)
         self.store = store
         self.today = date.today  # replaced in tests to pin the day overdue tasks are counted on
+        self.now = lambda: datetime.now(timezone.utc)  # when a change to a colleague's task is made
+        self._team: list[MeetingTask] = []  # colleagues' shared tasks that are this person's
+        self._team_name = ""
         page_layout = QVBoxLayout(self)
         page_layout.setContentsMargins(32, 20, 32, 24)
         page_layout.setSpacing(14)
@@ -1056,6 +1082,8 @@ class TasksPage(QWidget):
         self.organization_combo.addItem(VAULT_LABEL, _NONE)
         for row in self.store.list_organizations():
             self.organization_combo.addItem(row["name"], row["id"])
+        if self._team_settings() is not None:
+            self.organization_combo.addItem(TEAM_FILTER_LABEL, _TEAM)
         self.organization_combo.setCurrentIndex(max(0, self.organization_combo.findData(organization)))
         self.organization_combo.blockSignals(False)
         self._organization_changed(project)
@@ -1079,16 +1107,52 @@ class TasksPage(QWidget):
         chips = (self.pending_chip, self.overdue_chip, self.done_chip, self.decisions_chip)
         return " · ".join(chip.text() for chip in chips if not chip.isHidden())
 
+    def _team_settings(self):
+        """The team settings once a team folder was chosen; None before (and no settings file is made)."""
+        if not (self.store.root / TEAM_FILE).is_file():
+            return None
+        settings = load_team_settings(self.store.root)
+        return settings if settings.folder else None
+
+    def _sync_team(self) -> tuple[list[MeetingTask], list]:
+        """Publish this PC's shared tasks, apply colleagues' changes and read theirs: (my team tasks, applied).
+
+        Nothing happens until a team folder is chosen in Configuración; a folder that fails to sync only leaves
+        the team tasks as they were read.
+        """
+        settings = self._team_settings()
+        if settings is None:
+            return [], []
+        self._team_name = load_local_name(self.store.root)
+        try:
+            members, applied = sync_team(self.store, settings, self._team_name, self.now())
+        except OSError:  # the synced folder is busy or gone for now
+            members, applied = read_members(settings), []
+        return team_tasks(members, settings, self._team_name), applied
+
+    def sync_team(self) -> None:
+        """The periodic team sync: show what changed, never while a task is being edited or dragged."""
+        if self.detail.has_changes() or TaskCard.dragging:
+            return
+        team, applied = self._sync_team()
+        if applied or team != self._team:
+            self.refresh()
+
     def refresh(self) -> None:
+        team_only = self.organization_combo.currentData() == _TEAM
         organization = _filter_value(self.organization_combo.currentData())
         project = _filter_value(self.project_combo.currentData()) if organization not in (ANY, None) else ANY
-        tasks = list_tasks(self.store, organization_id=organization, project_id=project)
+        tasks = [] if team_only else list_tasks(self.store, organization_id=organization, project_id=project)
+        self._team = self._sync_team()[0]
+        if organization is ANY and project is ANY:  # «Todas las organizaciones» or «Del equipo»
+            tasks = tasks + self._team
         self._scope_tasks = tasks
         owner = self._reload_owners(tasks)
         if owner != _ALL:
             tasks = [task for task in tasks if owner_key(task.owner) == owner]
         self._tasks = tasks
-        self._decisions = list_decisions(self.store, organization_id=organization, project_id=project)
+        self._decisions = [] if team_only else list_decisions(self.store, organization_id=organization,
+                                                                  project_id=project)
         self._place = self._places()
         today = self.today()
         done = sum(task.done for task in tasks)
@@ -1125,9 +1189,17 @@ class TasksPage(QWidget):
         if self._tasks:
             self.stack.setCurrentWidget(self.board)
         else:
-            self.empty_state.setText("No hay tareas aquí todavía. Aparecen cuando una minuta incluye la tabla de "
-                                     "Tareas, o con «Añadir tarea».")
+            self.empty_state.setText(self._empty_text())
             self.stack.setCurrentWidget(self.empty_state)
+
+    def _empty_text(self) -> str:
+        if self.organization_combo.currentData() != _TEAM:
+            return ("No hay tareas aquí todavía. Aparecen cuando una minuta incluye la tabla de Tareas, o con "
+                    "«Añadir tarea».")
+        if not person_key(self._team_name):
+            return NO_NAME_TEAM_TEXT
+        return (f"No hay tareas del equipo para {self._team_name}. Aparecen cuando las minutas que comparte un "
+                "compañero te nombran como responsable.")
 
     def _task_card(self, task: MeetingTask, today: date) -> TaskCard:
         """A task's card, wired to the page: select it, open its minutes, move, finish or delete it."""
@@ -1200,11 +1272,19 @@ class TasksPage(QWidget):
         else:
             self.detail.hide()
 
+    def _change_team_task(self, task: MeetingTask, state: str, solution: str) -> None:
+        """Keep a change to a colleague's task in this PC's team file; it reaches them on the next sync."""
+        record_change(self.store.root, load_team_settings(self.store.root), task, state=state, solution=solution,
+                      now=self.now())
+
     def move_task(self, task: MeetingTask, state: str) -> None:
-        """Move a task to a board column and keep it there (tasks.json)."""
+        """Move a task to a board column and keep it there (tasks.json, or the team file for a colleague's)."""
         if state == task.column:
             return
-        set_state(self.store.root / task.meeting_id, task.key, state, on=self.today())
+        if task.team_id:
+            self._change_team_task(task, state, task.solution)
+        else:
+            set_state(self.store.root / task.meeting_id, task.key, state, on=self.today())
         self.refresh()
 
     def _move_selected(self, state: str) -> None:
@@ -1218,12 +1298,15 @@ class TasksPage(QWidget):
             self.move_task(task, state)
 
     def _set_done(self, task: MeetingTask, done: bool) -> None:
-        set_done(self.store.root / task.meeting_id, task.key, done, on=self.today())
+        if task.team_id:
+            self._change_team_task(task, "done" if done else "pending", task.solution)
+        else:
+            set_done(self.store.root / task.meeting_id, task.key, done, on=self.today())
         self.refresh()
 
     def _prioritize_selected(self, priority: str) -> None:
         task = self._selected_task()
-        if task is not None and priority != task.priority:
+        if task is not None and not task.team_id and priority != task.priority:
             set_priority(self.store.root / task.meeting_id, task.key, priority)
             self.refresh()
 
@@ -1231,6 +1314,12 @@ class TasksPage(QWidget):
         """Keep the selected task's new owner, description and solution; its minutes' owner needs no copy."""
         task = self._selected_task()
         if task is None:
+            return
+        if task.team_id:  # only the solution is hers to change
+            if solution != task.solution:
+                self._change_team_task(task, task.column, solution)
+            self.detail.drop_edits()
+            self.refresh()
             return
         folder = self.store.root / task.meeting_id
         if owner_key(owner) != owner_key(task.owner):
@@ -1259,6 +1348,7 @@ class TasksPage(QWidget):
                   for meeting in self.store.list_meetings()}
         places.update((task.place_key, place(task.organization_id, task.project_id))
                       for task in self._tasks if task.manual)
+        places.update((task.place_key, task.team_place) for task in self._tasks if task.team_id)
         return places
 
     def open_add_task(self) -> None:

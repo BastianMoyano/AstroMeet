@@ -96,6 +96,16 @@ class PublishTests(TeamCase):
         self.assertEqual({}, data['changes'])
         self.assertEqual([path.name], [p.name for p in (self.shared / TEAM_DIR).iterdir()])  # no temporary left
 
+    def test_an_unchanged_file_is_not_rewritten(self):
+        zenith = self.store.create_organization('Zenith')
+        self.meeting(self.store, 'Daily', '| Migrar el CRM | Ana | 04/12/2026 |\n', organization_id=zenith)
+        settings = self.settings(self.mine, [zenith])
+        path = publish(self.store, settings, 'Bastián', at(10))
+        before = path.read_bytes()
+        self.assertEqual(path, publish(self.store, settings, 'Bastián', at(11)))
+        self.assertEqual(before, path.read_bytes())  # the sync has nothing new to upload
+        self.assertNotEqual(before, publish(self.store, settings, 'Bastián Moyano', at(12)).read_bytes())
+
     def test_a_task_keeps_when_it_last_changed_until_it_changes_again(self):
         from teams_lite.tasks import set_state
         zenith = self.store.create_organization('Zenith')

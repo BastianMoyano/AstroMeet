@@ -17,7 +17,7 @@ Objective: colleagues who also use AstroMeet see the tasks the user's minutes gi
 
 ## Tasks
 - T1 S1, S2, S4, S5 — `team.py` domain: settings, publish, read members, tasks for me, apply colleagues' changes, `sync` — inline — done (RED: ImportError; GREEN: 11 tests, suite 481 OK)
-- T2 S3 — Tareas shows team tasks and routes their actions to the team file; periodic sync — inline — pending
+- T2 S3 — Tareas shows team tasks and routes their actions to the team file; periodic sync — inline — done (RED: 3 UI + 1 domain failing; GREEN: suite 485 OK)
 - T3 S6 — Configuración › Equipo tab — inline — pending
 - T4 — README — inline — pending
 
@@ -30,3 +30,8 @@ Route evidence: T2 and T3 depend on T1, so the units are not independent and the
   - Authorship: only changes from the file of the person the task names count, for the owner and for colleagues alike.
   - A stored change carries no `by`; its author comes from the file it is in.
   - Mutation check: reverting the race fix fails its test.
+- L3 (2026-12-03, T2): the Del equipo filter and the read-only fields are in; the sync runs every minute.
+  - The filter shows only when a team folder is chosen, and no team.json is created before that.
+  - publish skips rewriting an unchanged file, so OneDrive uploads nothing.
+  - The periodic sync waits while a task is being edited or dragged. An explicit TaskCard.dragging flag replaced QApplication.mouseButtons(), which another test left stuck and made the full suite fail.
+  - Mutation check: dropping the edit guard fails its test.

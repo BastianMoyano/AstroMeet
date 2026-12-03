@@ -157,8 +157,15 @@ def publish(store: Storage, settings: TeamSettings, name: str, now: datetime) ->
                           "meeting_day": task.meeting_day.isoformat() if task.meeting_day else "",
                           "place": place, "changed": changed})
     path = folder / f"{settings.member_id}.json"
-    _write_json(path, {"version": VERSION, "member": settings.member_id, "name": name, "updated": _stamp(now),
-                       "tasks": tasks, "changes": settings.changes})
+    data = {"version": VERSION, "member": settings.member_id, "name": name, "updated": _stamp(now),
+            "tasks": tasks, "changes": settings.changes}
+    try:
+        old = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        old = None
+    if isinstance(old, dict) and {**old, "updated": data["updated"]} == data:
+        return path  # nothing new: the sync has nothing to upload
+    _write_json(path, data)
     return path
 
 
