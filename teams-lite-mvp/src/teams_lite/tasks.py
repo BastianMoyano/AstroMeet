@@ -30,6 +30,7 @@ TASKS_FILE = "tasks.json"
 BOARD_STATES = ("pending", "progress", "blocked", "done")
 # Most urgent first: each column lists Alta, then Media (the default, never written down), then Baja.
 PRIORITIES = ("high", "normal", "low")
+PRIORITY_NAMES = {"high": "Alta", "normal": "Media", "low": "Baja"}
 DEFAULT_BUSINESS_DAYS = 5
 MANUAL_DIR = "manual-tasks"  # meeting folders always start with their date, so it never names a meeting
 MANUAL_FILE = "added.json"
@@ -521,6 +522,82 @@ def _decisions_said(store: Storage, meeting: dict) -> str:
     if len(decisions) > RECAP_DECISIONS:
         said += f" y {len(decisions) - RECAP_DECISIONS} más"
     return said + "."
+
+
+_SHORT_WEEKDAYS = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
+
+
+def task_context(task: MeetingTask, tasks: list[MeetingTask], today: date) -> list[str]:
+    """What Astro says about a task, worked out here from `tasks` (no AI): how soon it is due or how late,
+    how much else its owner and its meeting have pending, and what is missing (an owner, a solution)."""
+    if task.done:
+        if task.completed_in_meeting:
+            said = ["Se hizo en la reunión."]
+        else:
+            day = task.done_on or today
+            said = [f"Terminada el {_SHORT_WEEKDAYS[day.weekday()]} {day:%d/%m}"
+                    + (f"/{day:%Y}" if day.year != today.year else "") + "."]
+        if not task.solution:
+            said.append("Falta anotar cómo se resolvió.")
+        return said
+    days = (task.due_date - today).days
+    if days < 0:
+        when = "Venció ayer." if days == -1 else f"Venció hace {-days} días."
+    elif days == 0:
+        when = "Vence hoy."
+    elif days == 1:
+        when = "Vence mañana."
+    else:
+        when = f"Vence en {days} días."
+    if task.due_estimated:
+        when = when[:-1] + " (fecha estimada)."
+    said = [when]
+    others = [other for other in tasks
+              if not other.done and (other.meeting_id, other.key) != (task.meeting_id, task.key)]
+    if not task.owner:
+        said.append("No tiene responsable: elige uno arriba.")
+    else:
+        mine = [other for other in others if person_key(other.owner) == person_key(task.owner)]
+        late = sum(other.is_overdue(today) for other in mine)
+        if mine:
+            said.append(f"{task.owner} tiene {_count(len(mine), 'pendiente más', 'pendientes más')}"
+                        + (f", {_count(late, 'vencida', 'vencidas')}" if late else "") + ".")
+        else:
+            said.append(f"Es la única pendiente de {task.owner}.")
+    if not task.manual:
+        meeting = sum(other.meeting_id == task.meeting_id and not other.manual for other in others)
+        said.append(f"Su reunión dejó {_count(meeting, 'pendiente más', 'pendientes más')}." if meeting
+                    else "Es lo único que su reunión dejó pendiente.")
+    if task.state == "blocked" and not task.description:
+        said.append("Está bloqueada: anota en la descripción qué la frena.")
+    return said
+
+
+NOTICE_OWNERS = 3  # Astro's bubble stays readable: the rest are counted
+
+
+def owners_due(tasks: list[MeetingTask], today: date) -> str:
+    """Whose tasks are due today or overdue, as "Luis tiene 1 para hoy y 2 vencidas; Ana, 1 vencida.".
+
+    Most tasks first, then by name, at most NOTICE_OWNERS of them ("y 2 personas más"); a task without an
+    owner last. Owners are matched like people (case, accents, spacing). Empty when nothing is due.
+    """
+    counts: dict[str, list] = {}  # owner key: [name as first written, due today, overdue]
+    for task in tasks:
+        due, late = not task.done and task.due_date == today, task.is_overdue(today)
+        if due or late:
+            entry = counts.setdefault(person_key(task.owner), [task.owner or "Sin responsable", 0, 0])
+            entry[1] += due
+            entry[2] += late
+    ranked = sorted(counts.items(), key=lambda item: (-(item[1][1] + item[1][2]), item[0] == "", item[0]))
+    parts = []
+    for index, (_key, (name, due, late)) in enumerate(ranked[:NOTICE_OWNERS]):
+        said = " y ".join(part for part in (f"{due} para hoy" if due else "",
+                                             _count(late, "vencida", "vencidas") if late else "") if part)
+        parts.append(f"{name} tiene {said}" if index == 0 else f"{name}, {said}")
+    if len(ranked) > NOTICE_OWNERS:
+        parts.append("y " + _count(len(ranked) - NOTICE_OWNERS, "persona más", "personas más"))
+    return "; ".join(parts) + "." if parts else ""
 
 
 def _count(number: int, singular: str, plural: str) -> str:

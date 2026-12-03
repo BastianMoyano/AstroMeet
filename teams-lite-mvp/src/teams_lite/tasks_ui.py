@@ -39,16 +39,31 @@ from .people import load_people, person_key
 from .people_ui import PeopleDialog
 from .room import EmptyState, SectionHeader
 from .storage import ANY, Storage
-from .tasks import (BOARD_STATES, DEFAULT_BUSINESS_DAYS, MANUAL_DIR, PRIORITIES, MeetingTask, add_business_days,
-                    add_manual_task, delete_manual_task, list_tasks, set_description, set_done, set_owner, set_priority,
-                    set_solution, set_state)
+from .tasks import (
+    BOARD_STATES,
+    DEFAULT_BUSINESS_DAYS,
+    MANUAL_DIR,
+    PRIORITIES,
+    PRIORITY_NAMES,
+    MeetingTask,
+    add_business_days,
+    add_manual_task,
+    delete_manual_task,
+    list_tasks,
+    set_description,
+    set_done,
+    set_owner,
+    set_priority,
+    set_solution,
+    set_state,
+    task_context,
+)
 
 _ALL = "__all__"
 _NONE = "__none__"
 TASK_MIME = "application/x-astromeet-task"  # "<meeting id>\x1f<task key>", dragged between columns
 COLUMN_TITLES = {"pending": "Pendientes", "progress": "En progreso", "blocked": "Bloqueadas", "done": "Hechas"}
 STATE_NAMES = {"pending": "Pendiente", "progress": "En progreso", "blocked": "Bloqueada", "done": "Hecha"}
-PRIORITY_NAMES = {"high": "Alta", "normal": "Media", "low": "Baja"}
 COLUMN_ICONS = {"pending": ("list", "#B9A4FF"), "progress": ("play", "#7DB7FF"), "blocked": ("alert", "#F87171"),
                 "done": ("check", "#63D69A")}
 OVERDUE_COLOR = "#F87171"  # the app's danger color
@@ -78,6 +93,25 @@ def due_label(task: MeetingTask, today: date) -> str:
 
 
 owner_key = person_key  # owners match like people: ignoring case, accents and spacing
+
+
+def solved_message(tasks: list[MeetingTask], today: date, period: str) -> str:
+    """The done tasks as plain lines to paste in a Teams chat, by owner and then by the day they were finished,
+    each with its solution. `period` says which ones, as "últimos 7 días"; empty for all of them."""
+    names: dict[str, str] = {}
+    for task in tasks:
+        names.setdefault(owner_key(task.owner), task.owner or "Sin responsable")
+    solved = sorted((task for task in tasks if task.done),
+                    key=lambda task: (owner_key(task.owner), task.done_on or date.min))
+    lines = [f"Tareas resueltas ({period}):" if period else "Tareas resueltas:"]
+    for task in solved:
+        line = f"{names[owner_key(task.owner)]}: {task.text}"
+        if task.done_on is not None:
+            line += f" ({_short_day(task.done_on, today)})"
+        if task.solution:
+            line += f". Solución: {' '.join(task.solution.split())}"
+        lines.append(line)
+    return "\n".join(lines) + "\n"
 
 
 def teams_message(tasks: list[MeetingTask], today: date) -> str:
@@ -386,6 +420,7 @@ class DetailPanel(QFrame):
     open_requested = Signal(str)  # meeting id
     move_requested = Signal(str)  # board state of the task shown
     priority_requested = Signal(str)  # priority of the task shown
+    astro_requested = Signal(str)  # what Astro says about the task shown
     save_requested = Signal(str, str, str)  # the task's owner, description and solution, as edited
     closed = Signal()
 
@@ -451,6 +486,11 @@ class DetailPanel(QFrame):
         self.save_button = QPushButton("Guardar")
         self.save_button.setToolTip("Guarda el responsable, la descripción y la solución de esta tarea")
         self.solution_row.layout().addWidget(self.save_button, 0, Qt.AlignmentFlag.AlignRight)
+        self.context_row, self.context_value = self._field(fields, "Astro dice", icon="cat")
+        self.astro_button = QPushButton("Que lo diga Astro")
+        self.astro_button.setObjectName("ghostButton")
+        self.astro_button.setToolTip("Astro lo dice en su burbuja (o la barra de estado, si está oculto)")
+        self.context_row.layout().addWidget(self.astro_button, 0, Qt.AlignmentFlag.AlignRight)
         self.meeting_row, self.meeting_value = self._field(fields, "Reunión", icon="video")
         self.place_row, self.place_value = self._field(fields, "Lugar", icon="folder")
         self.others_row, self.others_value = self._field(fields, "Otras decisiones de esa reunión", icon="list")
@@ -471,6 +511,7 @@ class DetailPanel(QFrame):
         self.close_button.clicked.connect(self.closed.emit)
         self.open_button.clicked.connect(lambda: self.open_requested.emit(self._meeting_id))
         self.state_combo.activated.connect(lambda _index: self.move_requested.emit(self.state_combo.currentData()))
+        self.astro_button.clicked.connect(lambda: self.astro_requested.emit(self.context_value.text()))
         self.priority_combo.activated.connect(
             lambda _index: self.priority_requested.emit(self.priority_combo.currentData()))
         self.owner_combo.editTextChanged.connect(lambda _text: self._update_save())
@@ -517,11 +558,11 @@ class DetailPanel(QFrame):
 
     def _show_rows(self, *, task: bool) -> None:
         for row in (self.state_row, self.priority_row, self.owner_row, self.due_row, self.description_row,
-                    self.solution_row):
+                    self.solution_row, self.context_row):
             row.setVisible(task)
         self.others_row.setVisible(not task)
 
-    def show_task(self, task: MeetingTask, today: date, place: str, owners: list[str]) -> None:
+    def show_task(self, task: MeetingTask, today: date, place: str, owners: list[str], context: list[str]) -> None:
         """Show a task; unsaved edits of the same task stay while the board around it changes."""
         keep = (task.meeting_id, task.key) == self._task_id and self.has_changes()
         saved = (task.owner, task.description, task.solution)
@@ -538,6 +579,7 @@ class DetailPanel(QFrame):
             if field_input.toPlainText() != text:
                 field_input.setPlainText(text)
         self.priority_combo.setCurrentIndex(self.priority_combo.findData(task.priority))
+        self.context_value.setText(" ".join(context))
         self._update_save()
         self._meeting_id = task.meeting_id
         self.heading.setText("Detalle de tarea")
@@ -582,6 +624,7 @@ class AddTaskDialog(QDialog):
                  project_id: str | None, parent: QWidget | None = None):
         super().__init__(parent)
         self.store = store
+        self.setObjectName("addTaskDialog")  # the app's dark theme (app.py)
         self.setWindowTitle("Añadir tarea")
         self.setMinimumWidth(420)
         layout = QVBoxLayout(self)
@@ -664,6 +707,7 @@ class TasksPage(QWidget):
     """The minutes' tasks on a Kanban board, or their decisions, filtered by organization, project and owner."""
 
     open_meeting = Signal(str)
+    astro_says = Signal(str)  # «Que lo diga Astro» in a task's panel
     copied = Signal(str)  # what to tell the user after "Copiar para Teams" or an export
 
     def __init__(self, store: Storage, parent: QWidget | None = None):
@@ -712,6 +756,7 @@ class TasksPage(QWidget):
         self.decision_cards: list[DecisionCard] = []
         self._place: dict[str, str] = {}
         self._owner_names: list[str] = []  # everyone a task can be given to: the owners and the people
+        self._scope_tasks: list[MeetingTask] = []  # the tasks of this organization and project, any owner
         self._selection: tuple[str, str, str] | None = None  # ("task", meeting, key) or ("decision", meeting, text)
         # Replaced in tests: the save dialog is modal. Receives the suggested file name.
         self.choose_export_path = lambda suggested: QFileDialog.getSaveFileName(
@@ -727,6 +772,7 @@ class TasksPage(QWidget):
         self.project_combo.currentIndexChanged.connect(lambda _index: self.refresh())
         self.owner_combo.currentIndexChanged.connect(lambda _index: self.refresh())
         self.copy_button.clicked.connect(self.copy_for_teams)
+        self.copy_solved_button.clicked.connect(self.copy_solved)
         self.add_button.clicked.connect(self.open_add_task)
         self.people_button.clicked.connect(self.open_people)
         self._views.buttonClicked.connect(lambda _button: self.refresh())
@@ -736,6 +782,7 @@ class TasksPage(QWidget):
         self.detail.move_requested.connect(self._move_selected)
         self.detail.save_requested.connect(self._save_selected)
         self.detail.priority_requested.connect(self._prioritize_selected)
+        self.detail.astro_requested.connect(self.astro_says.emit)
         self.reload_filters()
 
     def _build_toolbar(self) -> QFrame:
@@ -764,10 +811,6 @@ class TasksPage(QWidget):
             row.addWidget(button)
         self.tasks_button.setChecked(True)
         row.addStretch(1)
-        self.add_button = QPushButton("Añadir tarea")
-        self.add_button.setIcon(_icon("plus", "#CDD2F0", 16))
-        self.add_button.setToolTip("Anota una tarea que surgió fuera de una reunión")
-        row.addWidget(self.add_button)
         self.export_button = QPushButton("Exportar…")
         self.export_button.setIcon(_icon("download", "#CDD2F0", 16))
         self.export_button.setToolTip("Guarda las tareas y decisiones de este filtro en un archivo para Excel (CSV)")
@@ -776,6 +819,11 @@ class TasksPage(QWidget):
         self.copy_button.setIcon(_icon("copy", "#CDD2F0", 16))
         self.copy_button.setToolTip("Copia las tareas pendientes de este filtro, una por línea, para pegarlas en un chat")
         row.addWidget(self.copy_button)
+        self.copy_solved_button = QPushButton("Copiar resueltas")
+        self.copy_solved_button.setIcon(_icon("check", "#CDD2F0", 16))
+        self.copy_solved_button.setToolTip(
+            "Copia las tareas que muestra Hechas, con su solución, para pegarlas en un chat")
+        row.addWidget(self.copy_solved_button)
         return bar
 
     def _build_filters(self) -> QHBoxLayout:
@@ -791,6 +839,11 @@ class TasksPage(QWidget):
             combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
             filters.addWidget(combo)
         filters.addStretch(1)
+        self.add_button = QPushButton("Añadir tarea")
+        self.add_button.setObjectName("primaryButton")
+        self.add_button.setIcon(_icon("plus", "#0E0F3A", 16))
+        self.add_button.setToolTip("Anota una tarea que surgió fuera de una reunión")
+        filters.addWidget(self.add_button)
         self.people_button = QPushButton("Personas…")
         self.people_button.setObjectName("ghostButton")
         self.people_button.setToolTip("Une las distintas formas en que las minutas nombran a una misma persona")
@@ -846,6 +899,7 @@ class TasksPage(QWidget):
         organization = _filter_value(self.organization_combo.currentData())
         project = _filter_value(self.project_combo.currentData()) if organization not in (ANY, None) else ANY
         tasks = list_tasks(self.store, organization_id=organization, project_id=project)
+        self._scope_tasks = tasks
         owner = self._reload_owners(tasks)
         if owner != _ALL:
             tasks = [task for task in tasks if owner_key(task.owner) == owner]
@@ -865,6 +919,7 @@ class TasksPage(QWidget):
         self.owner_combo.setEnabled(not showing_decisions)
         self.people_button.setEnabled(not showing_decisions)
         self.copy_button.setEnabled(not showing_decisions and done < len(tasks))
+        self.copy_solved_button.setEnabled(not showing_decisions and bool(self._solved(today)))
         if showing_decisions:
             self._show_decisions(today)
         else:
@@ -946,7 +1001,8 @@ class TasksPage(QWidget):
         for card in self.decision_cards:
             card.set_selected(card.decision == decision)
         if task is not None:
-            self.detail.show_task(task, today, self._place.get(task.place_key, VAULT_LABEL), self._owner_names)
+            self.detail.show_task(task, today, self._place.get(task.place_key, VAULT_LABEL), self._owner_names,
+                                  task_context(task, self._scope_tasks, today))
         elif decision is not None:
             others = [item.text for item in self._decisions
                       if item.meeting_id == decision.meeting_id and item.text != decision.text]
@@ -1083,6 +1139,24 @@ class TasksPage(QWidget):
         self.people_dialog = PeopleDialog(self.store, self)
         self.people_dialog.changed.connect(self.refresh)
         self.people_dialog.show()
+
+    def _solved(self, today: date) -> list[MeetingTask]:
+        """The done tasks Hechas shows, by its range."""
+        since = self.columns["done"].since(today)
+        return [task for task in self._tasks
+                if task.done and (since is None or task.done_on is None or task.done_on >= since)]
+
+    def copy_solved(self) -> None:
+        """Put what Hechas shows on the clipboard, with each solution, ready to paste in a Teams chat."""
+        today = self.today()
+        solved = self._solved(today)
+        if not solved:
+            return
+        combo = self.columns["done"].range_combo
+        period = combo.currentText().lower() if combo.currentData() else ""
+        QApplication.clipboard().setText(solved_message(solved, today, period))
+        self.copied.emit("1 tarea resuelta copiada. Pégala en el chat de Teams." if len(solved) == 1
+                         else f"{len(solved)} tareas resueltas copiadas. Pégalas en el chat de Teams.")
 
     def copy_for_teams(self) -> None:
         """Put the pending tasks of the current filters on the clipboard, ready to paste in a Teams chat."""

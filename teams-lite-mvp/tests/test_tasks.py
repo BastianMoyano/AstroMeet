@@ -23,7 +23,7 @@ from teams_lite.tasks import (
     task_key,
 )
 from teams_lite.people import Person, save_people
-from teams_lite.tasks import MANUAL_DIR, add_manual_task, delete_manual_task
+from teams_lite.tasks import MANUAL_DIR, add_manual_task, delete_manual_task, owners_due, task_context
 
 MINUTES = """# Minuta: Daily
 
@@ -366,6 +366,68 @@ class TaskStatusTests(unittest.TestCase):
             (self.store.root / meeting / TASKS_FILE).write_text(json.dumps({'done': [], 'state': state}),
                                                                  encoding='utf-8')
             self.assertEqual('pending', list_tasks(self.store)[0].column)
+
+class OwnersDueTests(unittest.TestCase):
+    TODAY = date(2026, 12, 4)
+
+    @staticmethod
+    def _task(owner, due, done=False):
+        from teams_lite.tasks import MeetingTask
+        return MeetingTask('m', 'Daily', 'Algo', owner, '', owner + str(due), done, due, False)
+
+    def test_who_has_tasks_due_today_or_overdue_most_first(self):
+        today, late = self.TODAY, date(2026, 12, 1)
+        tasks = [self._task('Luis', today), self._task('Ana', late), self._task('luis', late),
+                 self._task('Luis', late), self._task('Bea', date(2026, 12, 9)), self._task('Ana', late, done=True)]
+        # Bea is not due yet and a done task does not count; "luis" is Luis.
+        self.assertEqual('Luis tiene 1 para hoy y 2 vencidas; Ana, 1 vencida.', owners_due(tasks, today))
+        self.assertEqual('', owners_due([self._task('Bea', date(2026, 12, 9))], today))
+
+    def test_more_than_three_owners_are_summed_up(self):
+        tasks = [self._task(name, self.TODAY) for name in ('Ana', 'Bea', 'Ciro', 'Dani', 'Eva', '')]
+        self.assertEqual('Ana tiene 1 para hoy; Bea, 1 para hoy; Ciro, 1 para hoy; y 3 personas más.',
+                         owners_due(tasks, self.TODAY))
+        self.assertEqual('Sin responsable tiene 1 para hoy.', owners_due([self._task('', self.TODAY)], self.TODAY))
+
+
+class TaskContextTests(unittest.TestCase):
+    TODAY = date(2026, 12, 4)  # a Friday
+
+    @staticmethod
+    def _task(text, owner, due, *, meeting='m1', **fields):
+        from teams_lite.tasks import MeetingTask
+        return MeetingTask(meeting, 'Daily', text, owner, '', text, fields.pop('done', False), due,
+                           fields.pop('estimated', False), **fields)
+
+    def test_astro_sums_up_a_pending_task(self):
+        task = self._task('Migrar el CRM', 'Ana', date(2026, 12, 1))
+        tasks = [task, self._task('Llamar', 'Ana', date(2026, 12, 2)), self._task('Enviar', 'ana', date(2026, 12, 10)),
+                 self._task('Revisar', 'Luis', self.TODAY, meeting='m2'),
+                 self._task('Firmar', 'Ana', date(2026, 12, 1), done=True)]
+        self.assertEqual(['Venció hace 3 días.', 'Ana tiene 2 pendientes más, 1 vencida.',
+                          'Su reunión dejó 2 pendientes más.'], task_context(task, tasks, self.TODAY))
+        alone = self._task('Revisar', 'Luis', self.TODAY, meeting='m2', state='blocked')
+        self.assertEqual(['Vence hoy.', 'Es la única pendiente de Luis.', 'Es lo único que su reunión dejó pendiente.',
+                          'Está bloqueada: anota en la descripción qué la frena.'],
+                         task_context(alone, tasks, self.TODAY))
+
+    def test_dates_owners_and_tasks_added_by_hand(self):
+        tomorrow = self._task('A', '', date(2026, 12, 5), manual=True)  # no meeting to speak of
+        self.assertEqual(['Vence mañana.', 'No tiene responsable: elige uno arriba.'],
+                         task_context(tomorrow, [tomorrow], self.TODAY))
+        later = self._task('B', 'Bea', date(2026, 12, 10), estimated=True)
+        self.assertEqual('Vence en 6 días (fecha estimada).', task_context(later, [later], self.TODAY)[0])
+        late = self._task('C', 'Bea', date(2026, 12, 3))
+        self.assertEqual('Venció ayer.', task_context(late, [late], self.TODAY)[0])
+
+    def test_a_done_task_says_when_and_asks_for_its_solution(self):
+        done = self._task('Migrar', 'Ana', date(2026, 12, 1), done=True, done_on=date(2026, 12, 3))
+        self.assertEqual(['Terminada el jue 03/12.', 'Falta anotar cómo se resolvió.'],
+                         task_context(done, [done], self.TODAY))
+        in_meeting = self._task('Enviar', 'Ana', date(2026, 12, 1), done=True, completed_in_meeting=True,
+                                solution='Por correo.', done_on=date(2026, 12, 1))
+        self.assertEqual(['Se hizo en la reunión.'], task_context(in_meeting, [in_meeting], self.TODAY))
+
 
 class DueDateTests(unittest.TestCase):
     MEETING = date(2026, 12, 1)  # a Tuesday

@@ -6,7 +6,7 @@ from datetime import date
 
 from teams_lite.decisions import list_decisions, parse_decisions, section_csv
 from teams_lite.storage import Storage
-from teams_lite.tasks import list_tasks
+from teams_lite.tasks import list_tasks, set_description, set_priority, set_solution, task_key
 
 MINUTES = """# Minuta
 
@@ -64,18 +64,23 @@ class SectionTests(unittest.TestCase):
         self.assertEqual(4, len(list_decisions(self.store)))
 
     def test_the_section_exports_tasks_and_decisions_for_excel(self):
+        folder = self.store.root / self.meeting
+        set_priority(folder, task_key("Migrar el CRM", "Luis"), "high")
+        set_description(folder, task_key("Migrar el CRM", "Luis"), "Primero los contactos.")
+        set_solution(folder, task_key("Enviar el acta", "Ana"), "Enviada por correo.")
         tasks = list_tasks(self.store, organization_id=self.zenith, project_id=self.crm)
         decisions = list_decisions(self.store, organization_id=self.zenith, project_id=self.crm)
         text = section_csv(tasks, decisions, date(2026, 12, 9), {self.meeting: "Zenith › CRM"})
         rows = list(csv.reader(io.StringIO(text), delimiter=";"))
+        # The columns added later go last, so the earlier ones keep their place.
         self.assertEqual(["Tipo", "Descripción", "Responsable", "Fecha", "Estado", "Reunión", "Fecha de la reunión",
-                          "Lugar"], rows[0])
+                          "Lugar", "Prioridad", "Detalle", "Solución"], rows[0])
         self.assertEqual(["Tarea", "Migrar el CRM", "Luis", "03/12/2026", "Vencida", "Daily CRM", "01/12/2026",
-                          "Zenith › CRM"], rows[1])
-        self.assertEqual(["Tarea", "Enviar el acta", "Ana", "", "Hecha", "Daily CRM", "01/12/2026", "Zenith › CRM"],
-                         rows[2])
+                          "Zenith › CRM", "Alta", "Primero los contactos.", ""], rows[1])
+        self.assertEqual(["Tarea", "Enviar el acta", "Ana", "", "Hecha", "Daily CRM", "01/12/2026", "Zenith › CRM",
+                          "Media", "", "Enviada por correo."], rows[2])
         self.assertEqual(["Decisión", "La prioridad es resolver la integración con Incomex.", "", "01/12/2026", "",
-                          "Daily CRM", "01/12/2026", "Zenith › CRM"], rows[3])
+                          "Daily CRM", "01/12/2026", "Zenith › CRM", "", "", ""], rows[3])
         self.assertEqual(6, len(rows))
 
 

@@ -4000,6 +4000,25 @@ class TasksSectionUiTests(_DataDirUiCase):
         finally:
             window.close()
 
+    def test_astro_sums_up_the_task_in_its_panel_and_can_say_it(self):
+        storage = Storage(self.data)
+        self._meeting(storage, 'Kickoff', '| Revisar el contrato | Ana | lunes |\n| Migrar el CRM | Ana | viernes |\n')
+        window = self._tasks_window(date(2026, 12, 1))
+        try:
+            window.side_nav.setCurrentRow(2)
+            page = window.tasks_page
+            self._card(page, 'Migrar el CRM').clicked.emit()
+            said = 'Vence en 3 días. Ana tiene 1 pendiente más. Su reunión dejó 1 pendiente más.'
+            self.assertEqual(said, page.detail.context_value.text())
+            page.detail.astro_button.click()
+            self.assertEqual(said, window.mascot.bubble.text())
+
+            window.mascot_page.show_checkbox.setChecked(False)  # Astro hidden: the status line says it
+            page.detail.astro_button.click()
+            self.assertEqual(said, window.status_label.text())
+        finally:
+            window.close()
+
     def test_the_done_column_shows_recently_finished_tasks_unless_all_are_asked_for(self):
         storage = Storage(self.data)
         self._meeting(storage, 'Antigua', '| Enviar el acta | Bea | Realizado |\n',
@@ -4105,6 +4124,42 @@ class TasksSectionUiTests(_DataDirUiCase):
             self.assertFalse(page.copy_button.isEnabled())  # nothing pending to send
             page.refresh()
             self.assertEqual('Bea', page.owner_combo.currentText())  # the choice survives a refresh
+        finally:
+            window.close()
+
+    def test_copy_what_was_solved_for_teams(self):
+        from teams_lite.tasks import set_done, set_solution, task_key
+        storage = Storage(self.data)
+        meeting = self._meeting(storage, 'Daily CRM', '| Migrar el CRM | Luis | viernes |\n'
+                                '| Enviar la propuesta | Ana | lunes |\n| Llamar al cliente | Ana | hoy |\n'
+                                '| Revisar el contrato | Bea | hoy |\n')
+        folder = self.data / meeting
+        set_done(folder, task_key('Migrar el CRM', 'Luis'), True, on=date(2026, 12, 7))
+        set_solution(folder, task_key('Migrar el CRM', 'Luis'), 'Migrado con el script.')
+        set_done(folder, task_key('Enviar la propuesta', 'Ana'), True, on=date(2026, 12, 4))
+        set_done(folder, task_key('Llamar al cliente', 'Ana'), True, on=date(2026, 11, 2))  # long ago
+        window = self._tasks_window(date(2026, 12, 9))
+        try:
+            window.side_nav.setCurrentRow(2)
+            page = window.tasks_page
+            page.copy_solved_button.click()  # what Hechas shows: the last 7 days
+            self.assertEqual('Tareas resueltas (últimos 7 días):\n'
+                             'Ana: Enviar la propuesta (vie 04/12)\n'
+                             'Luis: Migrar el CRM (lun 07/12). Solución: Migrado con el script.\n',
+                             QApplication.clipboard().text())
+            self.assertEqual('2 tareas resueltas copiadas. Pégalas en el chat de Teams.', window.status_label.text())
+
+            done = page.columns['done'].range_combo
+            done.setCurrentIndex(done.findText('Todas'))
+            page.copy_solved_button.click()
+            self.assertEqual('Tareas resueltas:\n'
+                             'Ana: Llamar al cliente (lun 02/11)\n'
+                             'Ana: Enviar la propuesta (vie 04/12)\n'
+                             'Luis: Migrar el CRM (lun 07/12). Solución: Migrado con el script.\n',
+                             QApplication.clipboard().text())
+
+            page.owner_combo.setCurrentIndex(page.owner_combo.findText('Bea'))
+            self.assertFalse(page.copy_solved_button.isEnabled())  # nothing solved to send
         finally:
             window.close()
 
@@ -4230,20 +4285,22 @@ class TasksSectionUiTests(_DataDirUiCase):
         storage = Storage(self.data)
         self._meeting(storage, 'Seguimiento', '| Llamar al cliente | Bea | hoy |\n| Migrar el CRM | Luis | viernes |\n'
                       '| Revisar el contrato | Ana | viernes |\n')
+        both = ('Hoy vencen 2 tareas y hay 1 vencida. Ana tiene 1 para hoy; Bea, 1 vencida; Luis, 1 para hoy. '
+                'Están en Tareas.')
         window = self._window()
         try:
             window._warn_overdue_tasks(date(2026, 12, 4))  # Friday: two due today, one overdue
-            self.assertEqual('Hoy vencen 2 tareas y hay 1 vencida. Están en Tareas.', window.status_label.text())
-            self.assertEqual('Hoy vencen 2 tareas y hay 1 vencida. Están en Tareas.', window.mascot.bubble.text())
+            self.assertEqual(both, window.status_label.text())
+            self.assertEqual(both, window.mascot.bubble.text())
             window._warn_overdue_tasks(date(2026, 12, 1))
-            self.assertEqual('Hoy vence 1 tarea. Está en Tareas.', window.status_label.text())
+            self.assertEqual('Hoy vence 1 tarea. Bea tiene 1 para hoy. Está en Tareas.', window.status_label.text())
 
             # Left open overnight: the notice comes again the next morning, once, from 8:00.
             window.status_label.setText('')
             window._morning_task_notice(datetime(2026, 12, 4, 7, 30))
             self.assertEqual('', window.status_label.text())  # too early
             window._morning_task_notice(datetime(2026, 12, 4, 8, 5))
-            self.assertEqual('Hoy vencen 2 tareas y hay 1 vencida. Están en Tareas.', window.status_label.text())
+            self.assertEqual(both, window.status_label.text())
             window.status_label.setText('')
             window._morning_task_notice(datetime(2026, 12, 4, 11, 0))
             self.assertEqual('', window.status_label.text())  # once per day
@@ -4258,13 +4315,15 @@ class TasksSectionUiTests(_DataDirUiCase):
         try:
             self.assertTrue(window._overdue_timer.isActive())  # shortly after opening, not while it starts
             window._warn_overdue_tasks(date(2026, 12, 2))
-            self.assertEqual('Tienes 1 tarea vencida. Está en Tareas.', window.mascot.bubble.text())
+            self.assertEqual('Tienes 1 tarea vencida. Bea tiene 1 vencida. Está en Tareas.',
+                             window.mascot.bubble.text())
             self.assertFalse(window.mascot.bubble.isHidden())
-            self.assertEqual('Tienes 1 tarea vencida. Está en Tareas.', window.status_label.text())
+            self.assertEqual('Tienes 1 tarea vencida. Bea tiene 1 vencida. Está en Tareas.', window.status_label.text())
 
             window.mascot_page.show_checkbox.setChecked(False)
             window._warn_overdue_tasks(date(2026, 12, 7))
-            self.assertEqual('Tienes 2 tareas vencidas. Están en Tareas.', window.status_label.text())
+            self.assertEqual('Tienes 2 tareas vencidas. Bea tiene 1 vencida; Luis, 1 vencida. Están en Tareas.',
+                             window.status_label.text())
 
             window.status_label.setText('')
             window._warn_overdue_tasks(date(2026, 11, 30))  # nothing due nor overdue: nothing to say
