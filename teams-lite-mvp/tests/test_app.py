@@ -13,6 +13,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PySide6.QtCore import QEvent, Qt, QUrl
 from PySide6.QtGui import QImage
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QBoxLayout, QTextBrowser
 
 from teams_lite.app import APP_STYLESHEET, COLORS, _MEETING_ROLE, MainWindow
@@ -3716,11 +3717,16 @@ class TasksSectionUiTests(_DataDirUiCase):
         return window
 
     @staticmethod
-    def _rows(page):
-        return [tuple(page.table.item(row, column).text() for column in range(1, 5))
-                for row in range(page.table.rowCount())]
+    def _rows(page, state='pending'):
+        """The cards of one board column, top to bottom: (task, owner, date, meeting)."""
+        return [(card.task.text, card.owner_label.text(), card.due_label.text(), card.meeting_label.text())
+                for card in page.columns[state].cards]
 
-    def test_tasks_section_lists_filters_and_marks_tasks_done(self):
+    @staticmethod
+    def _card(page, text):
+        return next(card for column in page.columns.values() for card in column.cards if card.task.text == text)
+
+    def test_tasks_section_is_a_kanban_board_that_filters_and_marks_tasks_done(self):
         from teams_lite.tasks import load_done
         storage = Storage(self.data)
         zenith = storage.create_organization('Zenith')
@@ -3736,42 +3742,121 @@ class TasksSectionUiTests(_DataDirUiCase):
                              [window.side_nav.item(row).text() for row in range(window.side_nav.count())])
             window.side_nav.setCurrentRow(2)
             self.assertIs(window.pages.currentWidget(), page)
+            self.assertIs(page.stack.currentWidget(), page.board)
+            self.assertEqual(['Pendientes', 'En progreso', 'Bloqueadas', 'Hechas'],
+                             [column.title.text() for column in page.columns.values()])
             self.assertEqual([('Llamar al cliente', 'Bea', 'mar 01/12', 'Suelta'),
                               ('Migrar el CRM', 'Luis', 'vie 04/12', 'Daily CRM'),
                               ('Enviar la propuesta', 'Ana', 'mar 08/12 (estimada)', 'Daily CRM')], self._rows(page))
-            self.assertEqual('3 pendientes', page.summary.text())
+            self.assertEqual(['3', '0', '0', '0'], [column.count_label.text() for column in page.columns.values()])
+            self.assertEqual('3 pendientes · 0 hechas · 0 decisiones', page.summary())
 
             self.assertFalse(page.project_combo.isEnabled())  # a project belongs to an organization
             page.organization_combo.setCurrentIndex(page.organization_combo.findText('Zenith'))
             page.project_combo.setCurrentIndex(page.project_combo.findText('CRM'))
             self.assertEqual(['Migrar el CRM', 'Enviar la propuesta'], [row[0] for row in self._rows(page)])
 
-            page.table.item(0, 0).setCheckState(Qt.CheckState.Checked)
-            self.assertEqual(['Enviar la propuesta'], [row[0] for row in self._rows(page)])  # done tasks hide
-            self.assertEqual('1 pendiente · 1 hecha', page.summary.text())
+            self._card(page, 'Migrar el CRM').check.setChecked(True)  # checking a card finishes it
+            self.assertEqual(['Enviar la propuesta'], [row[0] for row in self._rows(page)])
+            self.assertEqual(['Migrar el CRM'], [row[0] for row in self._rows(page, 'done')])
+            self.assertTrue(self._card(page, 'Migrar el CRM').check.isChecked())
+            self.assertEqual('1 pendiente · 1 hecha · 0 decisiones', page.summary())
             self.assertEqual(1, len(load_done(self.data / filed)))
-            page.hide_done.setChecked(False)
-            self.assertEqual([Qt.CheckState.Checked, Qt.CheckState.Unchecked],
-                             [page.table.item(row, 0).checkState() for row in range(page.table.rowCount())])
         finally:
             window.close()
 
-        window = self._window()  # the done state survives a restart
+        window = self._window()  # the board survives a restart
         try:
             window.side_nav.setCurrentRow(2)
             self.assertEqual(['Llamar al cliente', 'Enviar la propuesta'],
                              [row[0] for row in self._rows(window.tasks_page)])
+            self.assertEqual(['Migrar el CRM'], [row[0] for row in self._rows(window.tasks_page, 'done')])
         finally:
             window.close()
 
-    def test_activating_a_task_opens_its_meeting_minutes(self):
+    def test_tasks_move_between_columns_with_the_menu_or_by_dragging(self):
+        from PySide6.QtCore import QMimeData, QPointF
+        from PySide6.QtGui import QDropEvent
+        from teams_lite.tasks import load_states
+        from teams_lite.tasks_ui import TASK_MIME
+        storage = Storage(self.data)
+        meeting = self._meeting(storage, 'Daily', '| Migrar el CRM | Luis | viernes |\n'
+                                '| Enviar la propuesta | Ana | viernes |\n')
+        window = self._tasks_window(date(2026, 12, 1))
+        try:
+            window.side_nav.setCurrentRow(2)
+            page = window.tasks_page
+            card = self._card(page, 'Migrar el CRM')
+            actions = {action.text(): action for action in card.menu.actions() if action.text()}
+            self.assertEqual(['Mover a Pendientes', 'Mover a En progreso', 'Mover a Bloqueadas', 'Mover a Hechas',
+                              'Ver minuta'], list(actions))
+            self.assertFalse(actions['Mover a Pendientes'].isEnabled())  # it is already there
+            actions['Mover a En progreso'].trigger()
+            self.assertEqual(['Migrar el CRM'], [row[0] for row in self._rows(page, 'progress')])
+            self.assertEqual(['1', '1', '0', '0'], [column.count_label.text() for column in page.columns.values()])
+
+            dragged = self._card(page, 'Enviar la propuesta').task
+            mime = QMimeData()
+            mime.setData(TASK_MIME, f'{dragged.meeting_id}\x1f{dragged.key}'.encode('utf-8'))
+            page.columns['blocked'].dropEvent(QDropEvent(QPointF(10, 10), Qt.DropAction.MoveAction, mime,
+                                                         Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+            self.assertEqual(['Enviar la propuesta'], [row[0] for row in self._rows(page, 'blocked')])
+            self.assertEqual({'progress', 'blocked'}, set(load_states(self.data / meeting).values()))
+
+            self._card(page, 'Enviar la propuesta').check.setChecked(True)
+            self._card(page, 'Enviar la propuesta').check.setChecked(False)  # back to the column it was in
+            self.assertEqual(['Enviar la propuesta'], [row[0] for row in self._rows(page, 'blocked')])
+            self.assertEqual('2 pendientes · 0 hechas · 0 decisiones', page.summary())  # in progress counts too
+        finally:
+            window.close()
+
+    def test_a_task_opens_its_detail_in_a_side_panel(self):
+        storage = Storage(self.data)
+        zenith = storage.create_organization('Zenith')
+        meeting = self._meeting(storage, 'Kickoff', '| Revisar el contrato | Ana | No indicado |\n'
+                                '| Migrar el CRM | Luis | viernes |\n', organization_id=zenith)
+        window = self._tasks_window(date(2026, 12, 1))
+        try:
+            window.side_nav.setCurrentRow(2)
+            page = window.tasks_page
+            self.assertTrue(page.detail.isHidden())
+            QTest.mouseClick(self._card(page, 'Revisar el contrato').title, Qt.MouseButton.LeftButton)
+            detail = page.detail
+            self.assertFalse(detail.isHidden())
+            self.assertIs(window.pages.currentWidget(), page)  # without leaving Tareas
+            self.assertTrue(self._card(page, 'Revisar el contrato').property('selected'))
+            self.assertEqual(('Detalle de tarea', 'Revisar el contrato', 'Pendiente', 'Ana', 'mar 08/12 (estimada)',
+                              'Kickoff · mar 01/12', 'Zenith'),
+                             (detail.heading.text(), detail.title.text(), detail.state_pill.text(),
+                              detail.owner_value.text(), detail.due_value.text(), detail.meeting_value.text(),
+                              detail.place_value.text()))
+            self.assertIn('5 días hábiles', detail.due_value.toolTip())
+
+            detail.state_combo.setCurrentIndex(detail.state_combo.findData('blocked'))
+            detail.state_combo.activated.emit(detail.state_combo.currentIndex())
+            self.assertEqual(['Revisar el contrato'], [row[0] for row in self._rows(page, 'blocked')])
+            self.assertEqual('Bloqueada', detail.state_pill.text())  # the panel follows the task
+            self.assertTrue(self._card(page, 'Revisar el contrato').property('selected'))
+
+            detail.close_button.click()
+            self.assertTrue(detail.isHidden())
+            self.assertFalse(self._card(page, 'Revisar el contrato').property('selected'))
+
+            self._card(page, 'Migrar el CRM').clicked.emit()
+            detail.open_button.click()  # Ver minuta
+            self.assertEqual(0, window.side_nav.currentRow())
+            self.assertEqual(meeting, window._selected_meeting_id())
+            self.assertIs(window.transcript_stack.currentWidget(), window.minutes_view)
+        finally:
+            window.close()
+
+    def test_double_clicking_a_task_opens_its_meeting_minutes(self):
         storage = Storage(self.data)
         meeting = self._meeting(storage, 'Kickoff', '| Revisar el contrato | Ana | lunes |\n')
         window = self._window()
         try:
             window.side_nav.setCurrentRow(2)
-            page = window.tasks_page
-            page.table.itemActivated.emit(page.table.item(0, 1))
+            QTest.mouseDClick(self._card(window.tasks_page, 'Revisar el contrato'), Qt.MouseButton.LeftButton)
             self.assertEqual(0, window.side_nav.currentRow())
             self.assertEqual(meeting, window._selected_meeting_id())
             self.assertIs(window.transcript_stack.currentWidget(), window.minutes_view)
@@ -3800,14 +3885,15 @@ class TasksSectionUiTests(_DataDirUiCase):
             page = window.tasks_page
             self.assertEqual(['Vencida · mar 01/12', 'mar 15/12', 'Vencida · mar 08/12 (estimada)'],
                              [row[2] for row in self._rows(page)])
-            self.assertEqual('3 pendientes · 2 vencidas', page.summary.text())
+            self.assertEqual('3 pendientes · 2 vencidas · 0 hechas · 0 decisiones', page.summary())
             self.assertEqual('En la minuta: «No indicado». Sin fecha: 5 días hábiles después de la reunión.',
-                             page.table.item(2, 3).toolTip())
-            self.assertEqual('En la minuta: «hoy».', page.table.item(0, 3).toolTip())
-            self.assertNotEqual(page.table.item(1, 1).foreground().color(), page.table.item(0, 1).foreground().color())
+                             self._card(page, 'Enviar la propuesta').due_label.toolTip())
+            self.assertEqual('En la minuta: «hoy».', self._card(page, 'Llamar al cliente').due_label.toolTip())
+            self.assertEqual(['cardMetaOverdue', 'cardMeta', 'cardMetaOverdue'],
+                             [card.due_label.objectName() for card in page.columns['pending'].cards])
 
-            page.table.item(0, 0).setCheckState(Qt.CheckState.Checked)  # a done task is never overdue
-            self.assertEqual('2 pendientes · 1 vencida · 1 hecha', page.summary.text())
+            self._card(page, 'Llamar al cliente').check.setChecked(True)  # a done task is never overdue
+            self.assertEqual('2 pendientes · 1 vencida · 1 hecha · 0 decisiones', page.summary())
         finally:
             window.close()
 
@@ -3832,7 +3918,7 @@ class TasksSectionUiTests(_DataDirUiCase):
 
             page.owner_combo.setCurrentIndex(page.owner_combo.findText('Luis'))
             self.assertEqual(['Migrar el CRM'], [row[0] for row in self._rows(page)])
-            self.assertEqual('1 pendiente', page.summary.text())
+            self.assertEqual('1 pendiente · 0 hechas · 0 decisiones', page.summary())
             page.copy_button.click()
             self.assertEqual('Tareas pendientes:\nLuis: Migrar el CRM (vie 04/12)\n', QApplication.clipboard().text())
 
@@ -3843,7 +3929,8 @@ class TasksSectionUiTests(_DataDirUiCase):
         finally:
             window.close()
 
-    def test_decisions_live_next_to_the_tasks_and_the_section_exports(self):
+    def test_decisions_are_context_cards_with_their_own_panel_and_the_section_exports(self):
+        from PySide6.QtWidgets import QCheckBox
         storage = Storage(self.data)
         zenith = storage.create_organization('Zenith')
         crm = storage.create_project(zenith, 'CRM')
@@ -3857,15 +3944,31 @@ class TasksSectionUiTests(_DataDirUiCase):
             page = window.tasks_page
             page.organization_combo.setCurrentIndex(page.organization_combo.findText('Zenith'))
             page.project_combo.setCurrentIndex(page.project_combo.findText('CRM'))
-            self.assertEqual('1 pendiente · 1 hecha · 2 decisiones', page.summary.text())
+            self.assertEqual('1 pendiente · 1 hecha · 2 decisiones', page.summary())
 
             page.decisions_button.click()
-            self.assertIs(page.stack.currentWidget(), page.decisions_table)
-            self.assertEqual([('Usar Azure', 'mar 01/12', 'Daily CRM'), ('Publicar en App Service', 'mar 01/12', 'Daily CRM')],
-                             [tuple(page.decisions_table.item(row, column).text() for column in range(3))
-                              for row in range(page.decisions_table.rowCount())])
+            self.assertIs(page.stack.currentWidget(), page.decisions_view)
+            self.assertEqual([('Usar Azure', 'Daily CRM · mar 01/12 · Zenith › CRM'),
+                              ('Publicar en App Service', 'Daily CRM · mar 01/12 · Zenith › CRM')],
+                             [(card.text.text(), card.context()) for card in page.decision_cards])
+            self.assertEqual([], page.decisions_view.findChildren(QCheckBox))  # a record, not a to-do
             self.assertFalse(page.owner_combo.isEnabled())  # decisions have no owner
-            page.decisions_table.itemActivated.emit(page.decisions_table.item(0, 0))
+
+            page.decision_cards[0].clicked.emit()
+            detail = page.detail
+            self.assertFalse(detail.isHidden())
+            self.assertEqual(('Detalle de decisión', 'Usar Azure', 'Acuerdo', 'Daily CRM · mar 01/12', 'Zenith › CRM',
+                              '• Publicar en App Service'),
+                             (detail.heading.text(), detail.title.text(), detail.state_pill.text(),
+                              detail.meeting_value.text(), detail.place_value.text(), detail.others_value.text()))
+            self.assertTrue(detail.owner_row.isHidden() and detail.state_row.isHidden())
+            self.assertTrue(page.decision_cards[0].property('selected'))
+            page.tasks_button.click()
+            self.assertTrue(detail.isHidden())  # the board shows no decision
+            page.decisions_button.click()
+            self.assertFalse(detail.isHidden())  # back to it
+
+            QTest.mouseDClick(page.decision_cards[1], Qt.MouseButton.LeftButton)
             self.assertEqual(meeting, window._selected_meeting_id())  # opens the meeting's minutes
             window.side_nav.setCurrentRow(2)
 
@@ -3881,7 +3984,7 @@ class TasksSectionUiTests(_DataDirUiCase):
             self.assertEqual(f'Se exportaron 2 tareas y 2 decisiones a {target.name}.', window.status_label.text())
 
             page.tasks_button.click()
-            self.assertIs(page.stack.currentWidget(), page.table)
+            self.assertIs(page.stack.currentWidget(), page.board)
             self.assertTrue(page.owner_combo.isEnabled())
         finally:
             window.close()
@@ -3931,14 +4034,13 @@ class TasksSectionUiTests(_DataDirUiCase):
         try:
             window.side_nav.setCurrentRow(2)
             page = window.tasks_page
-            page.hide_done.setChecked(False)
-            self.assertEqual([('Enviar el acta', 'Ana', 'Hecha en la reunión', 'Seguimiento')], self._rows(page))
-            self.assertEqual(Qt.CheckState.Checked, page.table.item(0, 0).checkState())
-            self.assertEqual('0 pendientes · 1 hecha', page.summary.text())
+            self.assertEqual([('Enviar el acta', 'Ana', 'Hecha en la reunión', 'Seguimiento')], self._rows(page, 'done'))
+            self.assertTrue(self._card(page, 'Enviar el acta').check.isChecked())
+            self.assertEqual('0 pendientes · 1 hecha · 0 decisiones', page.summary())
 
-            page.table.item(0, 0).setCheckState(Qt.CheckState.Unchecked)  # it was not really finished
+            self._card(page, 'Enviar el acta').check.setChecked(False)  # it was not really finished
             self.assertEqual('Vencida · mar 08/12 (estimada)', self._rows(page)[0][2])
-            self.assertEqual('1 pendiente · 1 vencida', page.summary.text())
+            self.assertEqual('1 pendiente · 1 vencida · 0 hechas · 0 decisiones', page.summary())
         finally:
             window.close()
 
