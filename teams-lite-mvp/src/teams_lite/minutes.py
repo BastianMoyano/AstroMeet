@@ -200,10 +200,12 @@ def generate_minutes(
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     meeting_day: date | None = None,
     people: Sequence[str] = (),
+    recorder: str = "",
 ) -> Path:
     """Ask the CLI for the minutes and save them; previous minutes survive any failure.
 
-    `meeting_day` lets the AI turn "el viernes" into a real date in the Tareas table.
+    `meeting_day` lets the AI turn "el viernes" into a real date in the Tareas table. `recorder` is the name
+    set in Grabar, which new transcripts use for the microphone instead of "Local".
     """
     if cli not in SUPPORTED_CLIS:
         raise MinutesError(f"CLI no soportada para minutas: {cli} (usa claude o codex).")
@@ -217,6 +219,9 @@ def generate_minutes(
         # Names the user gathered in Personas: the Tareas table then uses one spelling per person.
         when += (f"\n\nPersonas conocidas: {', '.join(people)}. En Responsable usa estos nombres cuando se refieran "
                  "a ellas.")
+    if recorder.strip():
+        when += (f"\n\nQuien grabó la reunión es {recorder.strip()}: en la transcripción aparece como "
+                 f"\"{recorder.strip()}\" o, en grabaciones anteriores, como \"Local\".")
     stdin_text = f"{MINUTES_PROMPT}{when}\n\n<transcripcion>\n{transcript.strip()}\n</transcripcion>\n"
     with tempfile.TemporaryDirectory(prefix="teams-lite-minutes-") as scratch:
         output_path = Path(scratch) / "minutes.md"
