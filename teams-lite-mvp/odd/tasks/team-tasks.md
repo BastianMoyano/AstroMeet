@@ -1,6 +1,6 @@
 # Team tasks: colleagues mark the tasks they own through a shared folder
 
-Objective: colleagues who also use AstroMeet see the tasks the user's minutes give them and mark them. Branch `feat/team-tasks` from `main` (0.16.0). Delivery: stacked PRs, one per unit. Tests: `python -m unittest` (offscreen Qt), from `teams-lite-mvp` with `PYTHONPATH=src`.
+Objective: colleagues who also use AstroMeet see the tasks the user's minutes give them and mark them. Branch `feat/team-tasks` from `main` (0.16.0). Delivery: one PR, as the user asked ("crea pr"), reviewable commit by commit. Tests: `python -m unittest` (offscreen Qt), from `teams-lite-mvp` with `PYTHONPATH=src`.
 
 ## Specs
 - S1 Shared folder, one file per person: "Si tus compañeros también usan AstroMeet: una carpeta compartida del equipo. Cada AstroMeet escribe solo su propio archivo de estados en una carpeta de SharePoint sincronizada, y lee los de los demás." Each install writes only `astromeet-equipo/<member id>.json` in the chosen folder. The write is atomic and never touches another member's file. Unreadable or half-synced files are skipped.
@@ -59,3 +59,13 @@ Route evidence: T2 and T3 depend on T1, so the units are not independent and the
   - Equipo shows the last sync or its error, each colleague's last update, and the «Mantener siempre en este dispositivo» hint.
   - P5 (clock skew) is inherent to latest-change-wins; documented in the README.
   - The verifier's scratch folder was removed.
+- L9 (2026-12-03, user): "cuando termienn y salga todo bien crea pr".
+- L10 (2026-12-03, native review): the user granted it; lenses were risk, resilience and reliability.
+  - One correction: R3-stale-applied-stamp. Publishing reused an old applied stamp after the owner reopened and redid the task, so a late colleague change could win. Fixed in 2eaca0e: the applied stamp counts only while it is newer than what was published. Regression test added; suite 495 OK.
+  - Approved and acknowledged; lineage review-adcc15f90f7cc72c, authority burned.
+  - Non-blocking follow-ups:
+    - a member's file can shadow another's;
+    - team identity is self-asserted, as designed;
+    - team tasks vanish while the folder is away;
+    - the sync runs on the UI thread;
+    - the drag guard and the team-task move are not tested.
