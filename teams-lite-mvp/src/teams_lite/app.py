@@ -89,6 +89,7 @@ from .chat_ui import ChatPanel
 from .minutes import CLI_LABELS, MinutesError, generate_minutes, load_minutes
 from .previews import export_screenshots, meeting_screenshots
 from .mascot import load_mascot_settings, resolve_placement, save_mascot_settings
+from .speakers import load_local_name, save_local_name
 from .astro import AstroMachine, AstroState
 from .astro_sprites import load_animations
 from .mascot_ui import MascotSettingsPage, MascotWidget
@@ -2214,6 +2215,17 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.title_input)
         self.placement_picker = PlacementPicker(self.store)
         layout.addWidget(self.placement_picker)
+        name_hint = QLabel("Tu nombre en la transcripción")
+        name_hint.setObjectName("fieldHint")
+        layout.addWidget(name_hint)
+        self.local_name_input = QLineEdit(load_local_name(self.store.root))
+        self.local_name_input.setPlaceholderText("Local")
+        self.local_name_input.setAccessibleName("Tu nombre en la transcripción")
+        self.local_name_input.setToolTip("Lo que dices por tu micrófono aparece con este nombre en las transcripciones "
+                                         "nuevas, y la minuta sabe que tú grabaste. En blanco dice «Local».")
+        self.local_name_input.editingFinished.connect(
+            lambda: save_local_name(self.store.root, self.local_name_input.text()))
+        layout.addWidget(self.local_name_input)
 
         self.start_button = QPushButton("Iniciar grabación")
         self.start_button.setObjectName("primaryButton")
@@ -2853,8 +2865,10 @@ class MainWindow(QMainWindow):
                 )
                 for row in rows
             ]
+            name = load_local_name(self.store.root)
             transcript = transcribe_recordings(
                 sources,
+                speaker_mapping={"local": name} if name else {},
                 model_dir=self.config.parakeet_model_dir,
                 chunk_seconds=20,
                 skip_silence=True,  # each track is mostly silence while the other side talks
@@ -3277,13 +3291,15 @@ class MainWindow(QMainWindow):
         meeting = self.store.get_meeting(meeting_id)
         day = meeting_day(meeting["started_utc"]) if meeting else None
         people = [person.name for person in load_people(self.store.root)]
+        recorder = load_local_name(self.store.root)
         self._minutes_jobs.add(meeting_id)
         self._sync_minutes_controls()
         self._set_status(f"Generando la minuta con {_CLI_LABELS[cli]}… puede tardar 1–2 minutos.")
 
         def work() -> None:
             try:
-                generate_minutes(transcript, meeting_dir, cli=cli, meeting_day=day, people=people)
+                generate_minutes(transcript, meeting_dir, cli=cli, meeting_day=day, people=people,
+                                 recorder=recorder)
                 self.signals.minutes_ready.emit(meeting_id)
             except MinutesError as exc:
                 self.signals.minutes_failed.emit(meeting_id, str(exc))

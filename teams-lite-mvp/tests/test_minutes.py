@@ -84,6 +84,18 @@ class MinutesTests(unittest.TestCase):
             generate_minutes(TRANSCRIPT, meeting_dir, cli="claude", runner=runner, which=which)
             self.assertNotIn("Personas conocidas", runner.calls[1]["stdin"])
 
+    def test_the_ai_knows_who_recorded_by_name(self):
+        runner = FakeRunner()
+        with tempfile.TemporaryDirectory() as meeting_dir:
+            generate_minutes(TRANSCRIPT, meeting_dir, cli="claude", runner=runner, which=which, recorder="Bastián")
+            stdin = runner.calls[0]["stdin"]
+            self.assertTrue(stdin.startswith(MINUTES_PROMPT))
+            self.assertIn('Quien grabó la reunión es Bastián: en la transcripción aparece como "Bastián" o, en '
+                          'grabaciones anteriores, como "Local".', stdin)
+            self.assertLess(stdin.index("Quien grabó"), stdin.index("\n<transcripcion>\n"))
+            generate_minutes(TRANSCRIPT, meeting_dir, cli="claude", runner=runner, which=which)
+            self.assertNotIn("Quien grabó", runner.calls[1]["stdin"])
+
     def test_without_a_meeting_day_no_date_is_given(self):
         runner = FakeRunner()
         with tempfile.TemporaryDirectory() as meeting_dir:

@@ -1021,7 +1021,8 @@ class MinutesUiTests(unittest.TestCase):
     def test_generate_minutes_uses_selected_cli_and_shows_the_result(self):
         calls = []
 
-        def fake_generate(transcript, meeting_dir, *, cli, meeting_day, people):
+        def fake_generate(transcript, meeting_dir, *, cli, meeting_day, people, recorder):
+            self.assertEqual('', recorder)  # no name set: the transcript says "Local"
             calls.append((transcript, Path(meeting_dir), cli, meeting_day))
             self.assertEqual([], people)  # nobody gathered in Personas yet
             (Path(meeting_dir) / 'minutes.md').write_text('# Minuta\n\n## Decisiones\n- Migrar antes del 30\n', encoding='utf-8')
@@ -1774,6 +1775,35 @@ class TranscriptionSpeedTests(unittest.TestCase):
             try:
                 window._transcribe_meeting(meeting_id)
                 self.assertTrue(transcribe.call_args.kwargs['skip_silence'])
+            finally:
+                window.close()
+
+
+    def test_the_microphone_is_labelled_with_the_name_set_in_grabar(self):
+        from teams_lite.speakers import load_local_name
+        with tempfile.TemporaryDirectory() as d,              mock.patch('teams_lite.app.transcribe_recordings', return_value=[]) as transcribe:
+            meeting_id = Storage(d).create_meeting('Nombre')
+            window = MainWindow(AppConfig(data_dir=d, auto_transcribe=False))
+            window.timer.stop()
+            window.store.list_segments = lambda _id: [
+                {'path': 'mic.wav', 'kind': 'microphone', 'started_monotonic': 1.0, 'status': 'finalized'},
+            ]
+            try:
+                self.assertEqual('', window.local_name_input.text())
+                self.assertEqual('Local', window.local_name_input.placeholderText())
+                window._transcribe_meeting(meeting_id)
+                self.assertEqual({}, transcribe.call_args.kwargs['speaker_mapping'])  # "Local" until set
+                window.local_name_input.setText('  Bastián ')
+                window.local_name_input.editingFinished.emit()
+                self.assertEqual('Bastián', load_local_name(d))
+                window._transcribe_meeting(meeting_id)
+                self.assertEqual({'local': 'Bastián'}, transcribe.call_args.kwargs['speaker_mapping'])
+            finally:
+                window.close()
+            window = MainWindow(AppConfig(data_dir=d, auto_transcribe=False))
+            window.timer.stop()
+            try:
+                self.assertEqual('Bastián', window.local_name_input.text())  # kept for the next session
             finally:
                 window.close()
 
