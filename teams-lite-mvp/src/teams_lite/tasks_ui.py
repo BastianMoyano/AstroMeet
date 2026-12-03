@@ -1,44 +1,49 @@
-"""The Tareas section: the tasks of every meeting's minutes in one place, to mark them done."""
+"""The Tareas section: the minutes' tasks on a Kanban board, and their decisions as context cards.
+
+Selecting a task or a decision opens its detail in a side panel, without leaving the section.
+"""
 from __future__ import annotations
 
 from datetime import date
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QBrush, QColor
+from PySide6.QtCore import QMimeData, QPoint, Qt, Signal
+from PySide6.QtGui import QDrag, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QApplication,
     QButtonGroup,
     QCheckBox,
-    QFileDialog,
     QComboBox,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
+    QMenu,
     QPushButton,
+    QScrollArea,
     QStackedWidget,
-    QTableWidget,
-    QTableWidgetItem,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
 from .decisions import MeetingDecision, list_decisions, section_csv
 from .library_ui import NO_PROJECT_LABEL, VAULT_LABEL
-from .room import EmptyState, SectionHeader, title_row
-from .storage import ANY, Storage
 from .people import person_key
 from .people_ui import PeopleDialog
-from .tasks import DEFAULT_BUSINESS_DAYS, MeetingTask, list_tasks, set_done
+from .room import EmptyState, SectionHeader
+from .storage import ANY, Storage
+from .tasks import BOARD_STATES, DEFAULT_BUSINESS_DAYS, MeetingTask, list_tasks, set_done, set_state
 
 _ALL = "__all__"
 _NONE = "__none__"
-_TASK_ROLE = Qt.ItemDataRole.UserRole
-COLUMNS = ("Hecha", "Tarea", "Responsable", "Fecha", "Reunión")
-DECISION_COLUMNS = ("Decisión", "Fecha", "Reunión")
+TASK_MIME = "application/x-astromeet-task"  # "<meeting id>\x1f<task key>", dragged between columns
+COLUMN_TITLES = {"pending": "Pendientes", "progress": "En progreso", "blocked": "Bloqueadas", "done": "Hechas"}
+STATE_NAMES = {"pending": "Pendiente", "progress": "En progreso", "blocked": "Bloqueada", "done": "Hecha"}
+COLUMN_ICONS = {"pending": ("list", "#B9A4FF"), "progress": ("play", "#7DB7FF"), "blocked": ("alert", "#F87171"),
+                "done": ("check", "#63D69A")}
 OVERDUE_COLOR = "#F87171"  # the app's danger color
+COLUMN_MIN_WIDTH = 220  # narrower windows scroll the board sideways instead of squeezing the cards
 _WEEKDAYS = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 
 
@@ -52,7 +57,7 @@ def _short_day(day: date, today: date) -> str:
 
 
 def due_label(task: MeetingTask, today: date) -> str:
-    """The Fecha cell: "vie 04/12", marked when estimated or overdue."""
+    """A card's date: "vie 04/12", marked when estimated or overdue."""
     if task.completed_in_meeting and task.done:
         return "Hecha en la reunión"
     label = _short_day(task.due_date, today)
@@ -95,11 +100,372 @@ def _count(number: int, singular: str, plural: str) -> str:
     return f"{number} {singular if number == 1 else plural}"
 
 
+def _icon(name: str, color: str = "#A9AFD6", size: int = 14) -> QPixmap:
+    from .app import _render_svg  # late: app imports this module
+    return _render_svg(name, color, size)
+
+
+def _icon_label(name: str, color: str = "#A9AFD6", size: int = 14) -> QLabel:
+    label = QLabel()
+    label.setPixmap(_icon(name, color, size))
+    label.setFixedWidth(size + 4)
+    return label
+
+
+def _meta_row(layout: QVBoxLayout, icon: str, text: str) -> QLabel:
+    """A small line under a card's title: an outline icon and its text."""
+    row = QHBoxLayout()
+    row.setSpacing(6)
+    row.addWidget(_icon_label(icon), 0, Qt.AlignmentFlag.AlignTop)
+    label = QLabel(text)
+    label.setObjectName("cardMeta")
+    label.setWordWrap(True)
+    row.addWidget(label, 1)
+    layout.addLayout(row)
+    return label
+
+
+def _restyle(widget: QWidget) -> None:
+    """Apply a changed dynamic property to the stylesheet."""
+    widget.style().unpolish(widget)
+    widget.style().polish(widget)
+
+
+class _ClickableCard(QFrame):
+    """A card that tells a click (select it) from a double click (open its minutes)."""
+
+    clicked = Signal()
+    double_clicked = Signal()
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setProperty("selected", False)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def set_selected(self, selected: bool) -> None:
+        self.setProperty("selected", selected)
+        _restyle(self)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.clicked.emit()
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802 - Qt API
+        self.double_clicked.emit()
+
+
+class TaskCard(_ClickableCard):
+    """One task on the board: check it to finish it, click it for its detail, drag it to another column."""
+
+    move_requested = Signal(str)  # board state
+    done_toggled = Signal(bool)
+    open_requested = Signal()
+
+    def __init__(self, task: MeetingTask, today: date, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.task = task
+        self.setObjectName("taskCard")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 10, 8, 12)
+        layout.setSpacing(6)
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        self.check = QCheckBox()
+        self.check.setChecked(task.done)
+        self.check.setToolTip("Marcar como pendiente" if task.done else "Marcar como hecha")
+        self.check.toggled.connect(self.done_toggled.emit)
+        top.addWidget(self.check, 0, Qt.AlignmentFlag.AlignTop)
+        self.title = QLabel(task.text)
+        self.title.setObjectName("cardTitle")
+        self.title.setWordWrap(True)
+        top.addWidget(self.title, 1)
+        self.menu_button = QToolButton()
+        self.menu_button.setObjectName("cardMenu")
+        self.menu_button.setText("⋯")
+        self.menu_button.setToolTip("Mover a otra columna o ver la minuta")
+        self.menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.menu = QMenu(self.menu_button)
+        for state in BOARD_STATES:
+            action = self.menu.addAction(f"Mover a {COLUMN_TITLES[state]}")
+            action.setEnabled(state != task.column)
+            action.triggered.connect(lambda _checked=False, state=state: self.move_requested.emit(state))
+        self.menu.addSeparator()
+        self.menu.addAction("Ver minuta").triggered.connect(lambda _checked=False: self.open_requested.emit())
+        self.menu_button.setMenu(self.menu)
+        top.addWidget(self.menu_button, 0, Qt.AlignmentFlag.AlignTop)
+        layout.addLayout(top)
+        self.owner_label = _meta_row(layout, "user", task.owner or "Sin responsable")
+        self.due_label = _meta_row(layout, "calendar", due_label(task, today))
+        self.due_label.setToolTip(due_tooltip(task))
+        if task.is_overdue(today):
+            self.due_label.setObjectName("cardMetaOverdue")
+        self.meeting_label = _meta_row(layout, "video", task.title)
+        self.double_clicked.connect(self.open_requested.emit)
+        self._press: QPoint | None = None
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._press = event.position().toPoint()
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if (self._press is None or not event.buttons() & Qt.MouseButton.LeftButton
+                or (event.position().toPoint() - self._press).manhattanLength() < QApplication.startDragDistance()):
+            super().mouseMoveEvent(event)
+            return
+        self._press = None
+        mime = QMimeData()
+        mime.setData(TASK_MIME, f"{self.task.meeting_id}\x1f{self.task.key}".encode("utf-8"))
+        drag = QDrag(self)
+        drag.setMimeData(mime)
+        drag.setPixmap(self.grab())
+        drag.setHotSpot(QPoint(24, 18))
+        drag.exec(Qt.DropAction.MoveAction)
+
+
+class KanbanColumn(QFrame):
+    """A board column: its title and count, then its cards, scrolling on their own; cards are dropped here."""
+
+    task_dropped = Signal(str, str)  # meeting id, task key
+
+    def __init__(self, state: str, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.state = state
+        self.setObjectName("kanbanColumn")
+        self.setProperty("dropTarget", False)
+        self.setAcceptDrops(True)
+        self.setMinimumWidth(COLUMN_MIN_WIDTH)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 12, 10, 10)
+        layout.setSpacing(10)
+        header = QHBoxLayout()
+        header.setContentsMargins(6, 0, 4, 0)
+        header.setSpacing(8)
+        icon, color = COLUMN_ICONS[state]
+        header.addWidget(_icon_label(icon, color, 18))
+        self.title = QLabel(COLUMN_TITLES[state])
+        self.title.setObjectName("columnTitle")
+        header.addWidget(self.title, 1)
+        self.count_label = QLabel("0")
+        self.count_label.setObjectName("countBadge")
+        header.addWidget(self.count_label)
+        layout.addLayout(header)
+        scroll = QScrollArea()
+        scroll.setObjectName("pageScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.viewport().setObjectName("pageViewport")
+        body = QWidget()
+        body.setObjectName("pageContent")
+        self._cards_layout = QVBoxLayout(body)
+        self._cards_layout.setContentsMargins(0, 0, 0, 0)
+        self._cards_layout.setSpacing(10)
+        self.empty_label = QLabel("Sin tareas")
+        self.empty_label.setObjectName("columnEmpty")
+        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._cards_layout.addWidget(self.empty_label)
+        self._cards_layout.addStretch(1)
+        scroll.setWidget(body)
+        layout.addWidget(scroll, 1)
+        self.cards: list[TaskCard] = []
+
+    def set_cards(self, cards: list[TaskCard]) -> None:
+        for card in self.cards:
+            self._cards_layout.removeWidget(card)
+            card.hide()
+            card.deleteLater()  # it may be the card whose signal is running
+        self.cards = list(cards)
+        for index, card in enumerate(self.cards):
+            self._cards_layout.insertWidget(index, card)
+        self.empty_label.setVisible(not self.cards)
+        self.count_label.setText(str(len(self.cards)))
+
+    def _highlight(self, on: bool) -> None:
+        self.setProperty("dropTarget", on)
+        _restyle(self)
+
+    def dragEnterEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if event.mimeData().hasFormat(TASK_MIME):
+            event.acceptProposedAction()
+            self._highlight(True)
+
+    def dragLeaveEvent(self, event) -> None:  # noqa: N802 - Qt API
+        self._highlight(False)
+
+    def dropEvent(self, event) -> None:  # noqa: N802 - Qt API
+        self._highlight(False)
+        if not event.mimeData().hasFormat(TASK_MIME):
+            return
+        meeting_id, _, key = bytes(event.mimeData().data(TASK_MIME)).decode("utf-8").partition("\x1f")
+        event.acceptProposedAction()
+        self.task_dropped.emit(meeting_id, key)
+
+
+class DecisionCard(_ClickableCard):
+    """One agreement, with its context: the meeting, its day and where it is filed. Never a checkbox."""
+
+    def __init__(self, decision: MeetingDecision, today: date, place: str, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.decision = decision
+        self.setObjectName("decisionCard")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(8)
+        self.text = QLabel(decision.text)
+        self.text.setObjectName("cardTitle")
+        self.text.setWordWrap(True)
+        layout.addWidget(self.text)
+        row = QHBoxLayout()
+        row.setSpacing(14)
+        self.context_labels: list[QLabel] = []
+        for icon, text in (("video", decision.title), ("calendar", _short_day(decision.day, today)), ("folder", place)):
+            row.addWidget(_icon_label(icon))
+            label = QLabel(text)
+            label.setObjectName("cardMeta")
+            row.addWidget(label)
+            self.context_labels.append(label)
+        row.addStretch(1)
+        layout.addLayout(row)
+
+    def context(self) -> str:
+        return " · ".join(label.text() for label in self.context_labels)
+
+
+class DetailPanel(QFrame):
+    """The side panel: a task's or a decision's detail, next to the board."""
+
+    open_requested = Signal(str)  # meeting id
+    move_requested = Signal(str)  # board state of the task shown
+    closed = Signal()
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setObjectName("detailPanel")
+        self.setFixedWidth(340)
+        self._meeting_id = ""
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 16, 18, 18)
+        layout.setSpacing(12)
+        top = QHBoxLayout()
+        self.heading_icon = QLabel()
+        top.addWidget(self.heading_icon)
+        self.heading = QLabel()
+        self.heading.setObjectName("sectionTitle")
+        top.addWidget(self.heading, 1)
+        self.close_button = QToolButton()
+        self.close_button.setObjectName("panelClose")
+        self.close_button.setIcon(_icon("x", "#CDD2F0", 16))
+        self.close_button.setToolTip("Cerrar")
+        top.addWidget(self.close_button)
+        layout.addLayout(top)
+        # The detail scrolls on its own in a short window; the title bar and Ver minuta stay in place.
+        body = QWidget()
+        body.setObjectName("pageContent")
+        fields = QVBoxLayout(body)
+        fields.setContentsMargins(0, 0, 4, 0)
+        fields.setSpacing(12)
+        self.title = QLabel()
+        self.title.setObjectName("detailTitle")
+        self.title.setWordWrap(True)
+        fields.addWidget(self.title)
+        self.state_pill = QLabel()
+        self.state_pill.setObjectName("statePillSmall")
+        fields.addWidget(self.state_pill, 0, Qt.AlignmentFlag.AlignLeft)
+        self.state_row, self.state_combo = self._field(fields, "Columna", QComboBox())
+        for state in BOARD_STATES:
+            self.state_combo.addItem(COLUMN_TITLES[state], state)
+        self.state_combo.setAccessibleName("Columna")
+        self.owner_row, self.owner_value = self._field(fields, "Responsable", icon="user")
+        self.due_row, self.due_value = self._field(fields, "Fecha estimada", icon="calendar")
+        self.meeting_row, self.meeting_value = self._field(fields, "Reunión", icon="video")
+        self.place_row, self.place_value = self._field(fields, "Lugar", icon="folder")
+        self.others_row, self.others_value = self._field(fields, "Otras decisiones de esa reunión", icon="list")
+        fields.addStretch(1)
+        scroll = QScrollArea()
+        scroll.setObjectName("pageScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.viewport().setObjectName("pageViewport")
+        scroll.setWidget(body)
+        layout.addWidget(scroll, 1)
+        self.open_button = QPushButton("Ver minuta")
+        self.open_button.setObjectName("primaryButton")
+        self.open_button.setIcon(_icon("book", "#0E0F3A", 16))
+        self.open_button.setToolTip("Abre la minuta de su reunión en Grabar")
+        layout.addWidget(self.open_button)
+        self.close_button.clicked.connect(self.closed.emit)
+        self.open_button.clicked.connect(lambda: self.open_requested.emit(self._meeting_id))
+        self.state_combo.activated.connect(lambda _index: self.move_requested.emit(self.state_combo.currentData()))
+        self.hide()
+
+    @staticmethod
+    def _field(layout: QVBoxLayout, caption: str, value: QWidget | None = None, icon: str | None = None):
+        row = QWidget()
+        row_layout = QVBoxLayout(row)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        row_layout.setSpacing(4)
+        caption_row = QHBoxLayout()
+        caption_row.setSpacing(6)
+        if icon:
+            caption_row.addWidget(_icon_label(icon, "#B9A4FF", 16))
+        label = QLabel(caption)
+        label.setObjectName("detailCaption")
+        caption_row.addWidget(label, 1)
+        row_layout.addLayout(caption_row)
+        if value is None:
+            value = QLabel()
+            value.setObjectName("detailValue")
+            value.setWordWrap(True)
+        row_layout.addWidget(value)
+        layout.addWidget(row)
+        return row, value
+
+    def _show_rows(self, *, task: bool) -> None:
+        for row in (self.state_row, self.owner_row, self.due_row):
+            row.setVisible(task)
+        self.others_row.setVisible(not task)
+
+    def show_task(self, task: MeetingTask, today: date, place: str) -> None:
+        self._meeting_id = task.meeting_id
+        self.heading.setText("Detalle de tarea")
+        self.heading_icon.setPixmap(_icon("list", "#B9A4FF", 18))
+        self.title.setText(task.text)
+        self.state_pill.setText(STATE_NAMES[task.column])
+        self.state_pill.setProperty("state", task.column)
+        _restyle(self.state_pill)
+        self.state_combo.setCurrentIndex(self.state_combo.findData(task.column))
+        self.owner_value.setText(task.owner or "Sin responsable")
+        self.due_value.setText(due_label(task, today))
+        self.due_value.setToolTip(due_tooltip(task))
+        day = f" · {_short_day(task.meeting_day, today)}" if task.meeting_day else ""
+        self.meeting_value.setText(task.title + day)
+        self.place_value.setText(place)
+        self._show_rows(task=True)
+        self.show()
+
+    def show_decision(self, decision: MeetingDecision, today: date, place: str, others: list[str]) -> None:
+        self._meeting_id = decision.meeting_id
+        self.heading.setText("Detalle de decisión")
+        self.heading_icon.setPixmap(_icon("flag", "#B9A4FF", 18))
+        self.title.setText(decision.text)
+        self.state_pill.setText("Acuerdo")
+        self.state_pill.setProperty("state", "decision")
+        _restyle(self.state_pill)
+        self.meeting_value.setText(f"{decision.title} · {_short_day(decision.day, today)}")
+        self.place_value.setText(place)
+        self.others_value.setText("\n".join(f"• {text}" for text in others) or "Es la única de esa reunión.")
+        self._show_rows(task=False)
+        self.show()
+
+
 class TasksPage(QWidget):
-    """Lists the minutes' tasks, newest meeting first, filtered by organization and project."""
+    """The minutes' tasks on a Kanban board, or their decisions, filtered by organization, project and owner."""
 
     open_meeting = Signal(str)
-    copied = Signal(str)  # what to tell the user after "Copiar para Teams"
+    copied = Signal(str)  # what to tell the user after "Copiar para Teams" or an export
 
     def __init__(self, store: Storage, parent: QWidget | None = None):
         super().__init__(parent)
@@ -110,31 +476,95 @@ class TasksPage(QWidget):
         page_layout.setSpacing(14)
         self.header = SectionHeader("Tareas")
         page_layout.addWidget(self.header)
-        card = QFrame()
-        card.setObjectName("card")
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(22, 18, 22, 18)
-        layout.setSpacing(12)
-        page_layout.addWidget(card, 1)
+        page_layout.addWidget(self._build_toolbar())
+        page_layout.addLayout(self._build_filters())
 
-        title, _label = title_row("Tareas y decisiones de las minutas", "list")
-        self.summary = QLabel()
-        self.summary.setObjectName("sectionMeta")
-        title.addWidget(self.summary)
+        body = QHBoxLayout()
+        body.setSpacing(16)
+        self.columns = {state: KanbanColumn(state) for state in BOARD_STATES}
+        board = QWidget()
+        board.setObjectName("pageContent")
+        board_layout = QHBoxLayout(board)
+        board_layout.setContentsMargins(0, 0, 0, 0)
+        board_layout.setSpacing(12)
+        for column in self.columns.values():
+            board_layout.addWidget(column, 1)
+            column.task_dropped.connect(lambda meeting_id, key, state=column.state: self._dropped(meeting_id, key, state))
+        self.board = self._scroll(board, sideways=True)
+        self.empty_state = EmptyState("empty_projects.png", art_height=90)
+        self._decisions_body = QWidget()
+        self._decisions_body.setObjectName("pageContent")
+        self._decisions_layout = QVBoxLayout(self._decisions_body)
+        self._decisions_layout.setContentsMargins(0, 0, 8, 0)
+        self._decisions_layout.setSpacing(10)
+        self._decisions_layout.addStretch(1)
+        self.decisions_view = self._scroll(self._decisions_body, sideways=False)
+        self.stack = QStackedWidget()
+        for widget in (self.board, self.empty_state, self.decisions_view):
+            self.stack.addWidget(widget)
+        body.addWidget(self.stack, 1)
+        self.detail = DetailPanel()
+        body.addWidget(self.detail)
+        page_layout.addLayout(body, 1)
+
+        self._tasks: list[MeetingTask] = []
+        self._decisions: list[MeetingDecision] = []
+        self.decision_cards: list[DecisionCard] = []
+        self._place: dict[str, str] = {}
+        self._selection: tuple[str, str, str] | None = None  # ("task", meeting, key) or ("decision", meeting, text)
+        # Replaced in tests: the save dialog is modal. Receives the suggested file name.
+        self.choose_export_path = lambda suggested: QFileDialog.getSaveFileName(
+            self, "Exportar tareas y decisiones", suggested, "CSV para Excel (*.csv)")[0]
+
+        self.organization_combo.currentIndexChanged.connect(lambda _index: self._organization_changed())
+        self.project_combo.currentIndexChanged.connect(lambda _index: self.refresh())
+        self.owner_combo.currentIndexChanged.connect(lambda _index: self.refresh())
+        self.copy_button.clicked.connect(self.copy_for_teams)
+        self.people_button.clicked.connect(self.open_people)
+        self._views.buttonClicked.connect(lambda _button: self.refresh())
+        self.export_button.clicked.connect(self.export_section)
+        self.detail.closed.connect(self.close_detail)
+        self.detail.open_requested.connect(self.open_meeting.emit)
+        self.detail.move_requested.connect(self._move_selected)
+        self.reload_filters()
+
+    def _build_toolbar(self) -> QFrame:
+        """The counts, the Tareas/Decisiones switch, Exportar and Copiar para Teams, in one bar."""
+        bar = QFrame()
+        bar.setObjectName("statsBar")
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(16, 10, 16, 10)
+        row.setSpacing(10)
+        self.pending_chip, self.overdue_chip, self.done_chip, self.decisions_chip = (QLabel() for _ in range(4))
+        for chip in (self.pending_chip, self.overdue_chip, self.done_chip, self.decisions_chip):
+            chip.setObjectName("statChip")
+            row.addWidget(chip)
+        self.overdue_chip.setObjectName("statChipWarning")
+        divider = QFrame()
+        divider.setObjectName("statDivider")
+        row.addWidget(divider)
         self.tasks_button = QPushButton("Tareas")
         self.decisions_button = QPushButton("Decisiones")
         self._views = QButtonGroup(self)
-        for button in (self.tasks_button, self.decisions_button):
+        for button, icon in ((self.tasks_button, "list"), (self.decisions_button, "flag")):
             button.setCheckable(True)
             button.setObjectName("ghostButton")
+            button.setIcon(_icon(icon, "#CDD2F0", 16))
             self._views.addButton(button)
-            title.addWidget(button)
+            row.addWidget(button)
         self.tasks_button.setChecked(True)
+        row.addStretch(1)
         self.export_button = QPushButton("Exportar…")
+        self.export_button.setIcon(_icon("download", "#CDD2F0", 16))
         self.export_button.setToolTip("Guarda las tareas y decisiones de este filtro en un archivo para Excel (CSV)")
-        title.addWidget(self.export_button)
-        layout.addLayout(title)
+        row.addWidget(self.export_button)
+        self.copy_button = QPushButton("Copiar para Teams")
+        self.copy_button.setIcon(_icon("copy", "#CDD2F0", 16))
+        self.copy_button.setToolTip("Copia las tareas pendientes de este filtro, una por línea, para pegarlas en un chat")
+        row.addWidget(self.copy_button)
+        return bar
 
+    def _build_filters(self) -> QHBoxLayout:
         filters = QHBoxLayout()
         filters.setSpacing(8)
         self.organization_combo = QComboBox()
@@ -146,71 +576,25 @@ class TasksPage(QWidget):
         for combo in (self.organization_combo, self.project_combo, self.owner_combo):
             combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
             filters.addWidget(combo)
-        self.hide_done = QCheckBox("Ocultar hechas")
-        self.hide_done.setChecked(True)
-        filters.addWidget(self.hide_done)
         filters.addStretch(1)
         self.people_button = QPushButton("Personas…")
         self.people_button.setObjectName("ghostButton")
         self.people_button.setToolTip("Une las distintas formas en que las minutas nombran a una misma persona")
         filters.addWidget(self.people_button)
         self.people_dialog: PeopleDialog | None = None
-        self.copy_button = QPushButton("Copiar para Teams")
-        self.copy_button.setToolTip("Copia las tareas pendientes de este filtro, una por línea, para pegarlas en un chat")
-        filters.addWidget(self.copy_button)
-        layout.addLayout(filters)
-        self._tasks: list[MeetingTask] = []
+        return filters
 
-        self.table = QTableWidget(0, len(COLUMNS))
-        self.table.setObjectName("tasksTable")
-        self.table.setHorizontalHeaderLabels(COLUMNS)
-        self.table.verticalHeader().hide()
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.table.setWordWrap(True)
-        self.table.setFrameShape(QFrame.Shape.NoFrame)
-        header = self.table.horizontalHeader()
-        for column in range(len(COLUMNS)):
-            header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        self.table.setToolTip("Marca una tarea como hecha; doble clic abre la minuta de su reunión")
-        self.empty_state = EmptyState("empty_projects.png", art_height=90)
-        self.decisions_table = QTableWidget(0, len(DECISION_COLUMNS))
-        self.decisions_table.setObjectName("tasksTable")
-        self.decisions_table.setHorizontalHeaderLabels(DECISION_COLUMNS)
-        self.decisions_table.verticalHeader().hide()
-        self.decisions_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.decisions_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.decisions_table.setWordWrap(True)
-        self.decisions_table.setFrameShape(QFrame.Shape.NoFrame)
-        decisions_header = self.decisions_table.horizontalHeader()
-        decisions_header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for column in (1, 2):
-            decisions_header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
-        self.decisions_table.setToolTip("Doble clic abre la minuta de su reunión")
-        self.stack = QStackedWidget()
-        self.stack.addWidget(self.table)
-        self.stack.addWidget(self.empty_state)
-        self.stack.addWidget(self.decisions_table)
-        layout.addWidget(self.stack, 1)
-        self._decisions: list[MeetingDecision] = []
-        # Replaced in tests: the save dialog is modal. Receives the suggested file name.
-        self.choose_export_path = lambda suggested: QFileDialog.getSaveFileName(
-            self, "Exportar tareas y decisiones", suggested, "CSV para Excel (*.csv)")[0]
-
-        self.organization_combo.currentIndexChanged.connect(lambda _index: self._organization_changed())
-        self.project_combo.currentIndexChanged.connect(lambda _index: self.refresh())
-        self.owner_combo.currentIndexChanged.connect(lambda _index: self.refresh())
-        self.hide_done.toggled.connect(lambda _checked: self.refresh())
-        self.copy_button.clicked.connect(self.copy_for_teams)
-        self.people_button.clicked.connect(self.open_people)
-        self.table.itemChanged.connect(self._item_changed)
-        self.table.itemActivated.connect(self._activated)
-        self.decisions_table.itemActivated.connect(self._activated)
-        self._views.buttonClicked.connect(lambda _button: self.refresh())
-        self.export_button.clicked.connect(self.export_section)
-        self.reload_filters()
+    @staticmethod
+    def _scroll(widget: QWidget, *, sideways: bool) -> QScrollArea:
+        scroll = QScrollArea()
+        scroll.setObjectName("pageScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        if not sideways:
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.viewport().setObjectName("pageViewport")
+        scroll.setWidget(widget)
+        return scroll
 
     def reload_filters(self) -> None:
         """Re-read organizations and projects, keeping the current choice when it still exists."""
@@ -239,6 +623,11 @@ class TasksPage(QWidget):
         self.project_combo.blockSignals(False)
         self.refresh()
 
+    def summary(self) -> str:
+        """The bar's counts as one line, e.g. "3 pendientes · 1 vencida · 2 hechas · 5 decisiones"."""
+        chips = (self.pending_chip, self.overdue_chip, self.done_chip, self.decisions_chip)
+        return " · ".join(chip.text() for chip in chips if not chip.isHidden())
+
     def refresh(self) -> None:
         organization = _filter_value(self.organization_combo.currentData())
         project = _filter_value(self.project_combo.currentData()) if organization not in (ANY, None) else ANY
@@ -247,74 +636,127 @@ class TasksPage(QWidget):
         if owner != _ALL:
             tasks = [task for task in tasks if owner_key(task.owner) == owner]
         self._tasks = tasks
+        self._decisions = list_decisions(self.store, organization_id=organization, project_id=project)
+        self._place = self._places()
         today = self.today()
-        self.copy_button.setEnabled(any(not task.done for task in tasks))
         done = sum(task.done for task in tasks)
         overdue = sum(task.is_overdue(today) for task in tasks)
-        summary = _count(len(tasks) - done, "pendiente", "pendientes")
-        if overdue:
-            summary += " · " + _count(overdue, "vencida", "vencidas")
-        if done:
-            summary += " · " + _count(done, "hecha", "hechas")
-        self._decisions = list_decisions(self.store, organization_id=organization, project_id=project)
-        if self._decisions:
-            summary += " · " + _count(len(self._decisions), "decisión", "decisiones")
-        self.summary.setText(summary)
+        self.pending_chip.setText(_count(len(tasks) - done, "pendiente", "pendientes"))
+        self.overdue_chip.setText(_count(overdue, "vencida", "vencidas"))
+        self.overdue_chip.setHidden(not overdue)
+        self.done_chip.setText(_count(done, "hecha", "hechas"))
+        self.decisions_chip.setText(_count(len(self._decisions), "decisión", "decisiones"))
         self.export_button.setEnabled(bool(tasks or self._decisions))
         showing_decisions = self.decisions_button.isChecked()
-        for control in (self.owner_combo, self.hide_done, self.copy_button, self.people_button):
-            control.setEnabled(not showing_decisions and (control is not self.copy_button
-                                                          or any(not task.done for task in tasks)))
+        self.owner_combo.setEnabled(not showing_decisions)
+        self.people_button.setEnabled(not showing_decisions)
+        self.copy_button.setEnabled(not showing_decisions and done < len(tasks))
         if showing_decisions:
             self._show_decisions(today)
-            return
-        shown = [task for task in tasks if not (task.done and self.hide_done.isChecked())]
-        self.table.blockSignals(True)
-        self.table.setRowCount(0)
-        for task in shown:
-            row = self.table.rowCount()
-            self.table.insertRow(row)
-            check = QTableWidgetItem()
-            check.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsSelectable)
-            check.setCheckState(Qt.CheckState.Checked if task.done else Qt.CheckState.Unchecked)
-            check.setData(_TASK_ROLE, (task.meeting_id, task.key))
-            self.table.setItem(row, 0, check)
-            overdue_task = task.is_overdue(today)
-            for column, text in enumerate((task.text, task.owner, due_label(task, today), task.title), start=1):
-                item = QTableWidgetItem(text)
-                item.setData(_TASK_ROLE, (task.meeting_id, task.key))
-                if overdue_task:
-                    item.setForeground(QBrush(QColor(OVERDUE_COLOR)))
-                self.table.setItem(row, column, item)
-            self.table.item(row, 3).setToolTip(due_tooltip(task))
-        self.table.blockSignals(False)
-        if shown:
-            self.stack.setCurrentWidget(self.table)
         else:
-            self.empty_state.setText(
-                "Todas las tareas de estas reuniones están hechas." if tasks else
-                "No hay tareas aquí todavía. Aparecen cuando una minuta incluye la tabla de Tareas."
-            )
+            self._show_board(today)
+        self._show_selection(today)
+
+    def _show_board(self, today: date) -> None:
+        for state, column in self.columns.items():
+            cards = []
+            for task in (task for task in self._tasks if task.column == state):
+                card = TaskCard(task, today)
+                card.clicked.connect(lambda task=task: self.select(("task", task.meeting_id, task.key)))
+                card.open_requested.connect(lambda task=task: self.open_meeting.emit(task.meeting_id))
+                card.move_requested.connect(lambda state, task=task: self.move_task(task, state))
+                card.done_toggled.connect(lambda done, task=task: self._set_done(task, done))
+                cards.append(card)
+            column.set_cards(cards)
+        if self._tasks:
+            self.stack.setCurrentWidget(self.board)
+        else:
+            self.empty_state.setText("No hay tareas aquí todavía. Aparecen cuando una minuta incluye la tabla de Tareas.")
             self.stack.setCurrentWidget(self.empty_state)
 
     def _show_decisions(self, today: date) -> None:
-        self.decisions_table.setRowCount(0)
-        for decision in self._decisions:
-            row = self.decisions_table.rowCount()
-            self.decisions_table.insertRow(row)
-            for column, text in enumerate((decision.text, _short_day(decision.day, today), decision.title)):
-                item = QTableWidgetItem(text)
-                item.setData(_TASK_ROLE, (decision.meeting_id, ""))
-                self.decisions_table.setItem(row, column, item)
+        for card in self.decision_cards:
+            self._decisions_layout.removeWidget(card)
+            card.hide()
+            card.deleteLater()
+        self.decision_cards = []
+        for index, decision in enumerate(self._decisions):
+            card = DecisionCard(decision, today, self._place.get(decision.meeting_id, VAULT_LABEL))
+            card.clicked.connect(lambda decision=decision: self.select(("decision", decision.meeting_id, decision.text)))
+            card.double_clicked.connect(lambda decision=decision: self.open_meeting.emit(decision.meeting_id))
+            self._decisions_layout.insertWidget(index, card)
+            self.decision_cards.append(card)
         if self._decisions:
-            self.stack.setCurrentWidget(self.decisions_table)
+            self.stack.setCurrentWidget(self.decisions_view)
         else:
             self.empty_state.setText("No hay decisiones aquí todavía. Aparecen cuando una minuta tiene su sección "
                                      "de Decisiones.")
             self.stack.setCurrentWidget(self.empty_state)
 
+    def select(self, selection: tuple[str, str, str]) -> None:
+        """Open a task's or a decision's detail in the side panel."""
+        self._selection = selection
+        self._show_selection(self.today())
+
+    def close_detail(self) -> None:
+        self._selection = None
+        self._show_selection(self.today())
+
+    def _selected_task(self) -> MeetingTask | None:
+        if self._selection is None or self._selection[0] != "task":
+            return None
+        _kind, meeting_id, key = self._selection
+        return next((task for task in self._tasks if (task.meeting_id, task.key) == (meeting_id, key)), None)
+
+    def _selected_decision(self) -> MeetingDecision | None:
+        if self._selection is None or self._selection[0] != "decision":
+            return None
+        _kind, meeting_id, text = self._selection
+        return next((item for item in self._decisions if (item.meeting_id, item.text) == (meeting_id, text)), None)
+
+    def _show_selection(self, today: date) -> None:
+        """Show the selected item in the panel and mark its card; nothing selected or gone closes the panel."""
+        showing_decisions = self.decisions_button.isChecked()
+        task = None if showing_decisions else self._selected_task()
+        decision = self._selected_decision() if showing_decisions else None
+        for column in self.columns.values():
+            for card in column.cards:
+                card.set_selected(task is not None and card.task.key == task.key
+                                  and card.task.meeting_id == task.meeting_id)
+        for card in self.decision_cards:
+            card.set_selected(card.decision == decision)
+        if task is not None:
+            self.detail.show_task(task, today, self._place.get(task.meeting_id, VAULT_LABEL))
+        elif decision is not None:
+            others = [item.text for item in self._decisions
+                      if item.meeting_id == decision.meeting_id and item.text != decision.text]
+            self.detail.show_decision(decision, today, self._place.get(decision.meeting_id, VAULT_LABEL), others)
+        else:
+            self.detail.hide()
+
+    def move_task(self, task: MeetingTask, state: str) -> None:
+        """Move a task to a board column and keep it there (tasks.json)."""
+        if state == task.column:
+            return
+        set_state(self.store.root / task.meeting_id, task.key, state)
+        self.refresh()
+
+    def _move_selected(self, state: str) -> None:
+        task = self._selected_task()
+        if task is not None:
+            self.move_task(task, state)
+
+    def _dropped(self, meeting_id: str, key: str, state: str) -> None:
+        task = next((task for task in self._tasks if (task.meeting_id, task.key) == (meeting_id, key)), None)
+        if task is not None:
+            self.move_task(task, state)
+
+    def _set_done(self, task: MeetingTask, done: bool) -> None:
+        set_done(self.store.root / task.meeting_id, task.key, done)
+        self.refresh()
+
     def _places(self) -> dict[str, str]:
-        """Each meeting's "Organización › Proyecto", for the export."""
+        """Each meeting's "Organización › Proyecto", for the export, the decision cards and the panel."""
         organizations = {row["id"]: row["name"] for row in self.store.list_organizations()}
         projects = {row["id"]: row["name"] for organization in organizations
                     for row in self.store.list_projects(organization)}
@@ -359,7 +801,7 @@ class TasksPage(QWidget):
         return self.owner_combo.currentData()
 
     def open_people(self) -> None:
-        """The Personas window; the list follows every merge or separation."""
+        """The Personas window; the board follows every merge or separation."""
         self.people_dialog = PeopleDialog(self.store, self)
         self.people_dialog.changed.connect(self.refresh)
         self.people_dialog.show()
@@ -372,14 +814,3 @@ class TasksPage(QWidget):
         QApplication.clipboard().setText(teams_message(self._tasks, self.today()))
         self.copied.emit(f"{pending} tarea copiada. Pégala en el chat de Teams." if pending == 1
                          else f"{pending} tareas copiadas. Pégalas en el chat de Teams.")
-
-    def _item_changed(self, item: QTableWidgetItem) -> None:
-        if item.column() != 0:
-            return
-        meeting_id, key = item.data(_TASK_ROLE)
-        set_done(self.store.root / meeting_id, key, item.checkState() == Qt.CheckState.Checked)
-        self.refresh()
-
-    def _activated(self, item: QTableWidgetItem) -> None:
-        meeting_id, _key = item.data(_TASK_ROLE)
-        self.open_meeting.emit(meeting_id)

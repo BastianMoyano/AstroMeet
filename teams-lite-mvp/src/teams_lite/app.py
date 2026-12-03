@@ -201,6 +201,135 @@ QFrame#statDivider {
     min-width: 1px;
     border: none;
 }
+QLabel#statChip, QLabel#statChipWarning {
+    padding: 6px 12px;
+    border: 1px solid #3D4385;
+    border-radius: 10px;
+    background: rgba(30, 33, 86, 200);
+    color: #EEF0FF;
+    font-size: 14px;
+    font-weight: 600;
+}
+QLabel#statChipWarning {
+    border-color: #F87171;
+    color: #FCA5A5;
+}
+QFrame#kanbanColumn {
+    background: rgba(18, 21, 62, 215);
+    border: 1px solid #3D4385;
+    border-radius: 14px;
+}
+QFrame#kanbanColumn[dropTarget="true"] {
+    border: 1px solid #3EE6CF;
+    background: rgba(6, 59, 66, 200);
+}
+QLabel#columnTitle {
+    color: #FFFFFF;
+    font-size: 15px;
+    font-weight: 700;
+}
+QLabel#countBadge {
+    min-width: 22px;
+    padding: 2px 8px;
+    border-radius: 10px;
+    background: #2A2E6B;
+    color: #CDD2F0;
+    font-size: 12px;
+    font-weight: 700;
+    qproperty-alignment: AlignCenter;
+}
+QLabel#columnEmpty {
+    color: #7D84B8;
+    font-size: 13px;
+    padding: 18px 0;
+}
+QFrame#taskCard, QFrame#decisionCard {
+    background: #1E2156;
+    border: 1px solid #3D4385;
+    border-radius: 12px;
+}
+QFrame#taskCard:hover, QFrame#decisionCard:hover {
+    border-color: #6A70B8;
+}
+QFrame#taskCard[selected="true"], QFrame#decisionCard[selected="true"] {
+    border: 2px solid #B9A4FF;
+    background: #262A66;
+}
+QLabel#cardTitle {
+    color: #FFFFFF;
+    font-size: 13px;
+    font-weight: 700;
+}
+QLabel#cardMeta {
+    color: #A9AFD6;
+    font-size: 12px;
+}
+QLabel#cardMetaOverdue {
+    color: #F87171;
+    font-size: 12px;
+    font-weight: 600;
+}
+QToolButton#cardMenu, QToolButton#panelClose {
+    border: none;
+    background: transparent;
+    color: #CDD2F0;
+    font-size: 16px;
+    padding: 0 4px;
+}
+QToolButton#cardMenu::menu-indicator {
+    image: none;
+}
+QToolButton#cardMenu:hover, QToolButton#panelClose:hover {
+    background: #2A2E6B;
+    border-radius: 6px;
+}
+QFrame#detailPanel {
+    background: rgba(18, 21, 62, 235);
+    border: 1px solid #4A4F8E;
+    border-radius: 16px;
+}
+QLabel#detailTitle {
+    color: #FFFFFF;
+    font-size: 17px;
+    font-weight: 700;
+}
+QLabel#detailCaption {
+    color: #CDD2F0;
+    font-size: 13px;
+    font-weight: 700;
+}
+QLabel#detailValue {
+    padding: 8px 10px;
+    border: 1px solid #3D4385;
+    border-radius: 10px;
+    background: rgba(30, 33, 86, 200);
+    color: #EEF0FF;
+    font-size: 13px;
+}
+QLabel#statePillSmall {
+    padding: 3px 12px;
+    border: 1px solid #B9A4FF;
+    border-radius: 11px;
+    color: #E4DAFF;
+    font-size: 12px;
+    font-weight: 600;
+}
+QLabel#statePillSmall[state="progress"] {
+    border-color: #7DB7FF;
+    color: #CFE3FF;
+}
+QLabel#statePillSmall[state="blocked"] {
+    border-color: #F87171;
+    color: #FCA5A5;
+}
+QLabel#statePillSmall[state="done"] {
+    border-color: #63D69A;
+    color: #B8F0D2;
+}
+QLabel#statePillSmall[state="decision"] {
+    border-color: #F7C948;
+    color: #FBE3A1;
+}
 QFrame#tipCard {
     background: rgba(40, 30, 40, 200);
     border: 1px solid #F7C948;
@@ -585,6 +714,24 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
     height: 0;
     background: transparent;
 }
+QScrollBar:horizontal {
+    height: 10px;
+    background: transparent;
+    margin: 2px;
+}
+QScrollBar::handle:horizontal {
+    min-width: 32px;
+    background: #3A3F7A;
+    border-radius: 3px;
+}
+QScrollBar::handle:horizontal:hover {
+    background: #4C5296;
+}
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal,
+QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {
+    width: 0;
+    background: transparent;
+}
 QMessageBox {
     background: #12153F;
 }
@@ -752,6 +899,8 @@ _ICON_PATHS = {
         '<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>'
         '<path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>'
     ),
+    "user": '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+    "x": '<path d="M6 6l12 12"/><path d="M18 6 6 18"/>',
 }
 _FILLED_ICONS = {"stop"}
 OCR_INTERVAL_SECONDS = 60
