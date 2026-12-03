@@ -21,6 +21,9 @@ from .search import normalize
 from .storage import ANY, Storage
 
 TASKS_FILE = "tasks.json"
+# The Kanban columns of Tareas, in order. A task's own column (`state` in tasks.json) only holds while it is
+# not done: checking it moves it to Hechas, and unchecking brings it back to the column it was in.
+BOARD_STATES = ("pending", "progress", "blocked", "done")
 DEFAULT_BUSINESS_DAYS = 5
 _MONTHS = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
            "noviembre", "diciembre")
@@ -54,6 +57,12 @@ class MeetingTask:
     completed_in_meeting: bool = False  # the minutes' Fecha says "Realizado": done unless reopened by hand
     owner_said: str = ""  # the owner as the minutes wrote it; `owner` is their person's name (people.json)
     meeting_day: date | None = None  # the local day its meeting started
+    state: str = "pending"  # its board column while not done: pending, progress or blocked
+
+    @property
+    def column(self) -> str:
+        """Its Kanban column: one of BOARD_STATES."""
+        return "done" if self.done else self.state
 
     def is_overdue(self, today: date) -> bool:
         return not self.done and self.due_date < today
@@ -186,10 +195,23 @@ def load_reopened(meeting_dir: str | Path) -> set[str]:
     return _load_keys(meeting_dir, "reopened")
 
 
+def load_states(meeting_dir: str | Path) -> dict[str, str]:
+    """The board column of tasks moved to En progreso or Bloqueadas; anything unreadable means Pendientes."""
+    try:
+        data = json.loads((Path(meeting_dir) / TASKS_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    states = data.get("state") if isinstance(data, dict) else None
+    if not isinstance(states, dict):
+        return {}
+    return {key: state for key, state in states.items() if state in ("progress", "blocked")}
+
+
 def set_done(meeting_dir: str | Path, key: str, done: bool) -> None:
     """Mark one task done or not, replacing the status file atomically.
 
-    Unchecking also records the task as reopened, so a task the minutes call done stays pending.
+    Unchecking also records the task as reopened, so a task the minutes call done stays pending. Its board
+    column is kept, so it goes back to where it was.
     """
     keys, reopened = load_done(meeting_dir), load_reopened(meeting_dir)
     if done:
@@ -198,9 +220,32 @@ def set_done(meeting_dir: str | Path, key: str, done: bool) -> None:
     else:
         keys.discard(key)
         reopened.add(key)
-    data: dict[str, list[str]] = {"done": sorted(keys)}
+    _save(meeting_dir, keys, reopened, load_states(meeting_dir))
+
+
+def set_state(meeting_dir: str | Path, key: str, state: str) -> None:
+    """Move one task to a board column (BOARD_STATES); "done" is the same as checking it."""
+    if state not in BOARD_STATES:
+        raise ValueError(f"Unknown board column: {state}")
+    if state == "done":
+        set_done(meeting_dir, key, True)
+        return
+    keys, reopened, states = load_done(meeting_dir), load_reopened(meeting_dir), load_states(meeting_dir)
+    keys.discard(key)
+    reopened.add(key)  # a task the minutes call done is not done any more
+    if state == "pending":
+        states.pop(key, None)
+    else:
+        states[key] = state
+    _save(meeting_dir, keys, reopened, states)
+
+
+def _save(meeting_dir: str | Path, done: set[str], reopened: set[str], states: dict[str, str]) -> None:
+    data: dict[str, object] = {"done": sorted(done)}
     if reopened:
         data["reopened"] = sorted(reopened)
+    if states:
+        data["state"] = dict(sorted(states.items()))
     path = Path(meeting_dir) / TASKS_FILE
     temp = path.with_suffix(".json.tmp")
     temp.write_text(json.dumps(data, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -236,7 +281,7 @@ def _meeting_tasks(store: Storage, meeting: dict, lookup: dict[str, str] | None 
         minutes = None
     if not minutes:
         return None
-    done, reopened = load_done(folder), load_reopened(folder)
+    done, reopened, states = load_done(folder), load_reopened(folder), load_states(folder)
     day = meeting_day(meeting["started_utc"])
     tasks = []
     for task in parse_tasks(minutes):
@@ -246,7 +291,7 @@ def _meeting_tasks(store: Storage, meeting: dict, lookup: dict[str, str] | None 
         tasks.append(MeetingTask(meeting["id"], str(meeting["title"]), task.text, owner, task.due,
                                  key, key in done or (completed and key not in reopened),
                                  *due_date(task.due, day), completed_in_meeting=completed, owner_said=task.owner,
-                                 meeting_day=day))
+                                 meeting_day=day, state=states.get(key, "pending")))
     return tasks
 
 
