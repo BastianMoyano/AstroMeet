@@ -715,6 +715,10 @@ QListWidget#adminList::item {
     border-radius: 10px;
     background: rgba(12, 16, 50, 160);
 }
+QListWidget#adminList::item:disabled {
+    color: #5A62A8;
+    border-color: #1E2350;
+}
 QListWidget#previewMeetings::item:selected, QListWidget#adminList::item:selected {
     background: #1C2052;
     color: #EEF0FF;

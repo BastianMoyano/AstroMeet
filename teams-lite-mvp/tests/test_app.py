@@ -4736,6 +4736,9 @@ class TeamSettingsUiTests(_DataDirUiCase):
             self.assertTrue(card.isVisibleTo(window))
             self.assertEqual('Sin carpeta: elige una para compartir tareas con tu equipo.', card.folder_label.text())
             self.assertFalse(card.organization_list.isEnabled())
+            self.assertIn('Elige primero la carpeta', card.organizations_caption.text())  # why they can't be ticked
+            self.assertEqual('primaryButton', card.change_button.objectName())  # the next step stands out
+            self.assertIn('QListWidget#adminList::item:disabled', window.styleSheet())  # and the list looks off
             self.assertFalse(card.leave_button.isEnabled())
             self.assertIn('Tu nombre en la transcripción', card.name_label.text())
             self.assertFalse((self.data / TEAM_FILE).exists())  # nothing is kept until a folder is chosen
@@ -4743,6 +4746,8 @@ class TeamSettingsUiTests(_DataDirUiCase):
             card.choose_folder = lambda: str(self.out)
             card.change_button.click()
             self.assertEqual(f'Carpeta: {self.out}', card.folder_label.text())
+            self.assertNotIn('Elige primero', card.organizations_caption.text())
+            self.assertEqual('ghostButton', card.change_button.objectName())
             self.assertRegex(card.members_label.text(), r'^También en la carpeta: Ana \(\d\d/\d\d \d\d:\d\d\)\.$')
             self.assertIn('Mantener siempre en este dispositivo', card.hint.text())  # OneDrive Files On-Demand
             window.tasks_page.refresh()
