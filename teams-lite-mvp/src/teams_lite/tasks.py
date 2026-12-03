@@ -524,6 +524,33 @@ def _decisions_said(store: Storage, meeting: dict) -> str:
     return said + "."
 
 
+NOTICE_OWNERS = 3  # Astro's bubble stays readable: the rest are counted
+
+
+def owners_due(tasks: list[MeetingTask], today: date) -> str:
+    """Whose tasks are due today or overdue, as "Luis tiene 1 para hoy y 2 vencidas; Ana, 1 vencida.".
+
+    Most tasks first, then by name, at most NOTICE_OWNERS of them ("y 2 personas más"); a task without an
+    owner last. Owners are matched like people (case, accents, spacing). Empty when nothing is due.
+    """
+    counts: dict[str, list] = {}  # owner key: [name as first written, due today, overdue]
+    for task in tasks:
+        due, late = not task.done and task.due_date == today, task.is_overdue(today)
+        if due or late:
+            entry = counts.setdefault(person_key(task.owner), [task.owner or "Sin responsable", 0, 0])
+            entry[1] += due
+            entry[2] += late
+    ranked = sorted(counts.items(), key=lambda item: (-(item[1][1] + item[1][2]), item[0] == "", item[0]))
+    parts = []
+    for index, (_key, (name, due, late)) in enumerate(ranked[:NOTICE_OWNERS]):
+        said = " y ".join(part for part in (f"{due} para hoy" if due else "",
+                                             _count(late, "vencida", "vencidas") if late else "") if part)
+        parts.append(f"{name} tiene {said}" if index == 0 else f"{name}, {said}")
+    if len(ranked) > NOTICE_OWNERS:
+        parts.append("y " + _count(len(ranked) - NOTICE_OWNERS, "persona más", "personas más"))
+    return "; ".join(parts) + "." if parts else ""
+
+
 def _count(number: int, singular: str, plural: str) -> str:
     return f"{number} {singular if number == 1 else plural}"
 

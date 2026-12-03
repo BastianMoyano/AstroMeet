@@ -4269,17 +4269,17 @@ class TasksSectionUiTests(_DataDirUiCase):
         window = self._window()
         try:
             window._warn_overdue_tasks(date(2026, 12, 4))  # Friday: two due today, one overdue
-            self.assertEqual('Hoy vencen 2 tareas y hay 1 vencida. Están en Tareas.', window.status_label.text())
-            self.assertEqual('Hoy vencen 2 tareas y hay 1 vencida. Están en Tareas.', window.mascot.bubble.text())
+            self.assertEqual('Hoy vencen 2 tareas y hay 1 vencida. Ana tiene 1 para hoy; Bea, 1 vencida; Luis, 1 para hoy. Están en Tareas.', window.status_label.text())
+            self.assertEqual('Hoy vencen 2 tareas y hay 1 vencida. Ana tiene 1 para hoy; Bea, 1 vencida; Luis, 1 para hoy. Están en Tareas.', window.mascot.bubble.text())
             window._warn_overdue_tasks(date(2026, 12, 1))
-            self.assertEqual('Hoy vence 1 tarea. Está en Tareas.', window.status_label.text())
+            self.assertEqual('Hoy vence 1 tarea. Bea tiene 1 para hoy. Está en Tareas.', window.status_label.text())
 
             # Left open overnight: the notice comes again the next morning, once, from 8:00.
             window.status_label.setText('')
             window._morning_task_notice(datetime(2026, 12, 4, 7, 30))
             self.assertEqual('', window.status_label.text())  # too early
             window._morning_task_notice(datetime(2026, 12, 4, 8, 5))
-            self.assertEqual('Hoy vencen 2 tareas y hay 1 vencida. Están en Tareas.', window.status_label.text())
+            self.assertEqual('Hoy vencen 2 tareas y hay 1 vencida. Ana tiene 1 para hoy; Bea, 1 vencida; Luis, 1 para hoy. Están en Tareas.', window.status_label.text())
             window.status_label.setText('')
             window._morning_task_notice(datetime(2026, 12, 4, 11, 0))
             self.assertEqual('', window.status_label.text())  # once per day
@@ -4294,13 +4294,14 @@ class TasksSectionUiTests(_DataDirUiCase):
         try:
             self.assertTrue(window._overdue_timer.isActive())  # shortly after opening, not while it starts
             window._warn_overdue_tasks(date(2026, 12, 2))
-            self.assertEqual('Tienes 1 tarea vencida. Está en Tareas.', window.mascot.bubble.text())
+            self.assertEqual('Tienes 1 tarea vencida. Bea tiene 1 vencida. Está en Tareas.', window.mascot.bubble.text())
             self.assertFalse(window.mascot.bubble.isHidden())
-            self.assertEqual('Tienes 1 tarea vencida. Está en Tareas.', window.status_label.text())
+            self.assertEqual('Tienes 1 tarea vencida. Bea tiene 1 vencida. Está en Tareas.', window.status_label.text())
 
             window.mascot_page.show_checkbox.setChecked(False)
             window._warn_overdue_tasks(date(2026, 12, 7))
-            self.assertEqual('Tienes 2 tareas vencidas. Están en Tareas.', window.status_label.text())
+            self.assertEqual('Tienes 2 tareas vencidas. Bea tiene 1 vencida; Luis, 1 vencida. Están en Tareas.',
+                             window.status_label.text())
 
             window.status_label.setText('')
             window._warn_overdue_tasks(date(2026, 11, 30))  # nothing due nor overdue: nothing to say

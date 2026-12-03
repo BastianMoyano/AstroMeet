@@ -23,7 +23,7 @@ from teams_lite.tasks import (
     task_key,
 )
 from teams_lite.people import Person, save_people
-from teams_lite.tasks import MANUAL_DIR, add_manual_task, delete_manual_task
+from teams_lite.tasks import MANUAL_DIR, add_manual_task, delete_manual_task, owners_due
 
 MINUTES = """# Minuta: Daily
 
@@ -366,6 +366,29 @@ class TaskStatusTests(unittest.TestCase):
             (self.store.root / meeting / TASKS_FILE).write_text(json.dumps({'done': [], 'state': state}),
                                                                  encoding='utf-8')
             self.assertEqual('pending', list_tasks(self.store)[0].column)
+
+class OwnersDueTests(unittest.TestCase):
+    TODAY = date(2026, 12, 4)
+
+    @staticmethod
+    def _task(owner, due, done=False):
+        from teams_lite.tasks import MeetingTask
+        return MeetingTask('m', 'Daily', 'Algo', owner, '', owner + str(due), done, due, False)
+
+    def test_who_has_tasks_due_today_or_overdue_most_first(self):
+        today, late = self.TODAY, date(2026, 12, 1)
+        tasks = [self._task('Luis', today), self._task('Ana', late), self._task('luis', late),
+                 self._task('Luis', late), self._task('Bea', date(2026, 12, 9)), self._task('Ana', late, done=True)]
+        # Bea is not due yet and a done task does not count; "luis" is Luis.
+        self.assertEqual('Luis tiene 1 para hoy y 2 vencidas; Ana, 1 vencida.', owners_due(tasks, today))
+        self.assertEqual('', owners_due([self._task('Bea', date(2026, 12, 9))], today))
+
+    def test_more_than_three_owners_are_summed_up(self):
+        tasks = [self._task(name, self.TODAY) for name in ('Ana', 'Bea', 'Ciro', 'Dani', 'Eva', '')]
+        self.assertEqual('Ana tiene 1 para hoy; Bea, 1 para hoy; Ciro, 1 para hoy; y 3 personas más.',
+                         owners_due(tasks, self.TODAY))
+        self.assertEqual('Sin responsable tiene 1 para hoy.', owners_due([self._task('', self.TODAY)], self.TODAY))
+
 
 class DueDateTests(unittest.TestCase):
     MEETING = date(2026, 12, 1)  # a Tuesday

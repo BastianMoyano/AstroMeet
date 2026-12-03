@@ -101,7 +101,7 @@ from .backup_ui import BackupCard
 from .followup import previous_filing
 from .hours_ui import HoursCard
 from .people import load_people
-from .tasks import list_tasks, meeting_day, meeting_recap
+from .tasks import list_tasks, meeting_day, meeting_recap, owners_due
 from .tasks_ui import TasksPage
 from .transcription import AudioSource, CapabilityError, export_transcript, transcribe_recordings
 from .updates import (
@@ -1379,17 +1379,20 @@ class MainWindow(QMainWindow):
         self._warn_overdue_tasks(now.date())
 
     @staticmethod
-    def _task_notice(due: int, overdue: int) -> str | None:
-        """ "Hoy vencen 2 tareas y hay 1 vencida. Están en Tareas.", for every task, whoever it belongs to."""
+    def _task_notice(due: int, overdue: int, owners: str = "") -> str | None:
+        """ "Hoy vencen 2 tareas y hay 1 vencida. Ana tiene 1 para hoy; […]. Están en Tareas.", for every task,
+        whoever it belongs to; `owners` says whose they are (owners_due)."""
         if due and overdue:
-            return (f"Hoy {'vence 1 tarea' if due == 1 else f'vencen {due} tareas'} y hay "
-                    f"{'1 vencida' if overdue == 1 else f'{overdue} vencidas'}. Están en Tareas.")
-        if due:
-            return "Hoy vence 1 tarea. Está en Tareas." if due == 1 else f"Hoy vencen {due} tareas. Están en Tareas."
-        if overdue:
-            return ("Tienes 1 tarea vencida. Está en Tareas." if overdue == 1
-                    else f"Tienes {overdue} tareas vencidas. Están en Tareas.")
-        return None
+            said = (f"Hoy {'vence 1 tarea' if due == 1 else f'vencen {due} tareas'} y hay "
+                    f"{'1 vencida' if overdue == 1 else f'{overdue} vencidas'}.")
+        elif due:
+            said = "Hoy vence 1 tarea." if due == 1 else f"Hoy vencen {due} tareas."
+        elif overdue:
+            said = "Tienes 1 tarea vencida." if overdue == 1 else f"Tienes {overdue} tareas vencidas."
+        else:
+            return None
+        where = "Está en Tareas." if due + overdue == 1 else "Están en Tareas."
+        return " ".join(part for part in (said, owners, where) if part)
 
     def _warn_overdue_tasks(self, today: date | None = None) -> None:
         """Say how many tasks are due today and overdue, in the status line and through Astro; nothing when none."""
@@ -1401,7 +1404,7 @@ class MainWindow(QMainWindow):
             print(f"Task notice: {exc}", file=sys.stderr)
             return
         message = self._task_notice(sum(task.due_date == today for task in pending),
-                                    sum(task.is_overdue(today) for task in pending))
+                                    sum(task.is_overdue(today) for task in pending), owners_due(pending, today))
         if message is None:
             return
         self._set_status(message, tone="warning")
