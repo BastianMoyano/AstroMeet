@@ -18,7 +18,7 @@ from .astro import AstroState
 
 MASCOTS_DIR = "mascots"
 DEFAULT_CHARACTER = "astro"
-BUILTIN_DIR = Path(__file__).resolve().parent / "assets" / MASCOTS_DIR  # Astro and Brasa ship with the app
+BUILTIN_DIR = Path(__file__).resolve().parent / "assets" / MASCOTS_DIR  # Astro, Aster and Brasa ship with the app
 FPS = {
     AstroState.IDLE: 4, AstroState.MOVING: 8, AstroState.RECORDING: 5, AstroState.STOPPING: 6,
     AstroState.CAPTURING: 8, AstroState.PROCESSING: 6, AstroState.SUCCESS: 6, AstroState.ERROR: 4,

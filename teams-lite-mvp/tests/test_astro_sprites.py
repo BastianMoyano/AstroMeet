@@ -32,10 +32,10 @@ class AstroSpritesTests(unittest.TestCase):
     def setUpClass(cls):
         cls.application = QApplication.instance() or QApplication([])
 
-    def test_built_in_astro_and_brasa_ship_with_the_app(self):
+    def test_built_in_astro_aster_and_brasa_ship_with_the_app(self):
         with tempfile.TemporaryDirectory() as d:
-            self.assertEqual(list_characters(d), ['astro', 'brasa'])
-            for character in ('astro', 'brasa'):
+            self.assertEqual(list_characters(d), ['astro', 'aster', 'brasa'])
+            for character in ('astro', 'aster', 'brasa'):
                 animations, problems = load_animations(d, character)
                 self.assertEqual(problems, [])
                 for state, animation in animations.items():
@@ -102,7 +102,7 @@ class AstroSpritesTests(unittest.TestCase):
             (Path(d) / 'mascots' / 'vacia').mkdir()
 
             self.assertEqual(list_characters(d, builtin_root=no_builtins), ['astro', 'nube'])
-            self.assertEqual(list_characters(d), ['astro', 'brasa', 'nube'])
+            self.assertEqual(list_characters(d), ['astro', 'aster', 'brasa', 'nube'])
             animations, _ = load_animations(d, 'nube', builtin_root=no_builtins)
             self.assertEqual(len(animations[AstroState.IDLE].frames), 2)
             self.assertEqual(len(animations[AstroState.SUCCESS].frames), 4)
