@@ -765,6 +765,13 @@ QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {
 QMessageBox {
     background: #12153F;
 }
+QDialog#addTaskDialog {
+    background: #12153F;
+}
+QDialog#addTaskDialog QLabel {
+    color: #CDD2F0;
+    font-size: 13px;
+}
 QPushButton#segmentButton {
     min-height: 30px;
     padding: 0 14px;
