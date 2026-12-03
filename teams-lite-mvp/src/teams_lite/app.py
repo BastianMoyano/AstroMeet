@@ -652,6 +652,28 @@ QListWidget#previewGrid, QListWidget#previewMeetings, QListWidget#adminList {
     font-size: 13px;
     outline: none;
 }
+QDialog#peopleDialog {
+    background: #12153F;
+}
+QDialog#peopleDialog QLabel {
+    color: #CDD2F0;
+    font-size: 13px;
+}
+QDialog#peopleDialog QListWidget {
+    background: #0A1030;
+    border: 1px solid #3A3F7A;
+    border-radius: 8px;
+    color: #EEF0FF;
+    font-size: 13px;
+    outline: none;
+}
+QDialog#peopleDialog QListWidget::item {
+    padding: 4px 8px;
+}
+QDialog#peopleDialog QListWidget::item:selected {
+    background: #262B62;
+    color: #EEF0FF;
+}
 QListWidget#previewGrid::item {
     padding: 10px;
     border: 1px solid #4A4F8E;

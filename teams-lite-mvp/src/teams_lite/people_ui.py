@@ -42,6 +42,7 @@ class PeopleDialog(QDialog):
     def __init__(self, store: Storage, parent: QWidget | None = None):
         super().__init__(parent)
         self.store = store
+        self.setObjectName("peopleDialog")  # the app's dark theme (app.py)
         self.setWindowTitle("Personas")
         self.resize(620, 520)
         layout = QVBoxLayout(self)
