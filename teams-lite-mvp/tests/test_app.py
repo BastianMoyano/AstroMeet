@@ -4776,6 +4776,9 @@ class TeamSettingsUiTests(_DataDirUiCase):
             self.assertIn('Tu nombre en la transcripción', card.name_label.text())
             self.assertFalse((self.data / TEAM_FILE).exists())  # nothing is kept until a folder is chosen
 
+            card.choose_folder = lambda: str(self.out / TEAM_DIR)  # one level too far: the shared folder is above
+            card.change_button.click()
+            self.assertEqual(f'Carpeta: {self.out}', card.folder_label.text())
             card.choose_folder = lambda: str(self.out)
             card.change_button.click()
             self.assertEqual(f'Carpeta: {self.out}', card.folder_label.text())
