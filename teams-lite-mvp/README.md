@@ -221,6 +221,19 @@ A backup folder belongs to one AstroMeet (`astromeet-backup.json` in it names th
 
 **Restaurar desde el respaldo…** is only allowed in an AstroMeet without meetings or organizations, such as a new PC, so it never replaces anything; afterwards the backup folder becomes this install's. A restore that fails midway leaves the database untouched and can be retried. After confirming, it copies the backup into the data folder; restored meetings have no audio (as after *Liberar espacio*: they can be read, searched and exported, not transcribed again), and one backed up while recording comes back as interrupted.
 
+### Team tasks
+
+When colleagues also use AstroMeet, the **Equipo** tab of *Configuración* lets them see and mark the tasks your minutes give them, with no server: only a shared, synced folder, such as a SharePoint or OneDrive one everybody syncs.
+
+- **Elegir carpeta…** picks the folder; everybody on the team picks the same one. Then tick the organizations whose tasks are shared. The others stay private, and so does the Cofre.
+- Each AstroMeet writes only its own file, `astromeet-equipo/<member id>.json`, in that folder, and reads everybody else's. Nobody ever writes another person's file. A file holds the person's name, the shared tasks (text, owner, date, priority, state, solution, meeting and place) and the changes the person made to colleagues' tasks.
+- In **Tareas**, a colleague's task whose owner is you shows with *Del equipo · de Bastián*, with *Todas las organizaciones* and with the new **Del equipo** filter. You can finish it, move it to another column and write its solution. Its owner, priority and description stay with its owner. It has no *Ver minuta*, because the minutes are on the owner's PC.
+- The owner's AstroMeet applies those changes to its own tasks, each change once. If two people change the same task, the latest change wins. Only the person a task names can change it.
+- AstroMeet syncs when Tareas refreshes and every minute while it is open. It never syncs while you edit a task or drag a card. A file that is still syncing or damaged is skipped until it is whole.
+- Names must match: your *Tu nombre en la transcripción* (in Grabar) must be how your colleagues' minutes name you. Names match ignoring case, accents and spacing; **Personas** helps the owner unify spellings. Without a name, nothing comes from the team, and both Equipo and Tareas say why.
+- **Dejar de compartir** removes your own file from the folder, so colleagues stop seeing your tasks, and forgets the folder.
+- Settings live in `data/team.json`, created when a folder is first chosen. It is part of the backup, so a PC restored from it keeps being the same member of the team.
+
 ### Updates
 
 When AstroMeet opens, it asks `https://api.github.com/repos/BastianMoyano/AstroMeet/releases/latest` for the latest release, in the background and with a 5-second timeout. The request carries no meeting data, only a generic `TeamsLite-update-check` user agent. Offline, rate-limited or unexpected answers show nothing.
@@ -246,7 +259,7 @@ To publish an update, raise `version` in `pyproject.toml` and `__version__` in `
 
 ### Organizations, projects and preview
 
-The left menu has four sections: **Grabar**, **Biblioteca**, **Tareas** and **Configuración**. **Configuración** gathers the setup in three tabs: **Organización**, **Respaldos** and **Mascota**. It opens on the tab you left. Each section and each tab is drawn as one of Astro's rooms: a header with the section's pixel-art scene and gold subtitle (*La sala de comando de Astro*, *La biblioteca de Astro*, *La pizarra de Astro*, *La sala de planificación*, *La bóveda de Astro*, *La habitación de Astro*; Tareas and Respaldos reuse the planning room's art for now) over a dark indigo theme. The pixel art lives in `src/teams_lite/assets/room/`, cropped from the redesign mockups; a missing image is simply not drawn. The **Mascota** tab is described under *Mascot (Astro)*:
+The left menu has four sections: **Grabar**, **Biblioteca**, **Tareas** and **Configuración**. **Configuración** gathers the setup in four tabs: **Organización**, **Equipo**, **Respaldos** and **Mascota**. It opens on the tab you left. Each section and each tab is drawn as one of Astro's rooms: a header with the section's pixel-art scene and gold subtitle (*La sala de comando de Astro*, *La biblioteca de Astro*, *La pizarra de Astro*, *La sala de planificación*, *La sala del equipo*, *La bóveda de Astro*, *La habitación de Astro*; Tareas, Equipo and Respaldos reuse the planning room's art for now) over a dark indigo theme. The pixel art lives in `src/teams_lite/assets/room/`, cropped from the redesign mockups; a missing image is simply not drawn. The **Mascota** tab is described under *Mascot (Astro)*:
 
 - **Grabar** has two halves. On the left, **Nueva grabación** (title, **Organización** and **Proyecto**), then **Tu nombre en la transcripción** and, below it, **Grabaciones recientes**, which lists only the meetings of the organization and project chosen for recording; its header names them. With no organization chosen, meetings go to the **Cofre de reuniones**, the default place for unfiled meetings. Under the list, **Renombrar**, **Mover**, **Exportar**, **Liberar espacio** and **Eliminar reunión** act on the selected meeting. Renaming changes only the title; the folder on disk keeps its name. **Liberar espacio** deletes only the meeting's audio (`.wav` segments) after confirming how much it frees; the transcript, minutes, moments and screenshots stay. It refuses a meeting that is recording or has no transcript yet, and afterwards the meeting can no longer be transcribed again or exported with audio. A file Windows keeps in use is left in place and reported, so it can be freed later. Segments are marked before any file is deleted, so a release interrupted halfway never leaves a meeting claiming audio it no longer has, and the next **Liberar espacio** finishes it. On the right, the selected meeting over the full height, with the views *Transcripción*, *Minuta*, *Chat con IA* and **Capturas**. Windows narrower than 1120 px stack the halves. **Ver todas →** opens the Biblioteca.
   - **Your name in the transcript.** **Tu nombre en la transcripción** names whoever records. New transcripts label the microphone's lines with it instead of *Local*, and *Generar minuta* tells the AI that this person recorded. Older transcripts keep *Local*, and the AI is told that label means the same person. The name lives in the data folder (`profile.json`), so each person using AstroMeet on their own PC keeps their own; blank goes back to *Local*.
@@ -347,6 +360,8 @@ src/teams_lite/
   people_ui.py      Personas window in Tareas
   backup.py         daily backup without audio and restore (backup.json)
   backup_ui.py      Respaldo card of the Respaldos section
+  team.py           team tasks through a shared folder: publish, read, apply colleagues' changes (team.json)
+  team_ui.py        Equipo card of Configuración
   decisions.py      decisions of the minutes and the Tareas export (CSV)
   hours.py          meeting hours by organization and project, CSV export
   hours_ui.py       Horas en reuniones card in Organización
