@@ -210,6 +210,26 @@ class ColleagueTests(_Colleagues):
         self.assertEqual([('Ana', 'Migrar el CRM', 'progress')],
                          apply_changes(self.store, self.bastian, read_members(self.bastian)))
 
+    def test_the_owner_redoing_an_applied_change_counts_as_his_newer_change(self):
+        from teams_lite.tasks import set_state
+        self.ana_marks = lambda state, now: record_change(self.theirs, self.ana, self.ana_tasks()[0], state=state,
+                                                          solution='', now=now)
+        self.ana_marks('done', at(11))
+        publish(self.ana_store, self.ana, 'Ana', at(11))
+        sync(self.store, self.bastian, 'Bastián', at(11, 1))  # applied: done since 11:00
+        task = next(item for item in list_tasks(self.store) if item.text == 'Migrar el CRM')
+        set_state(self.store.root / task.meeting_id, task.key, 'pending')  # he reopens it
+        sync(self.store, self.bastian, 'Bastián', at(12))
+        self.ana_marks('progress', at(12, 30))  # OneDrive will deliver it late
+        set_state(self.store.root / task.meeting_id, task.key, 'done')  # he finishes it again
+        path = publish(self.store, self.bastian, 'Bastián', at(13))
+        [published] = [item for item in json.loads(path.read_text(encoding='utf-8'))['tasks']
+                       if item['text'] == 'Migrar el CRM']
+        self.assertEqual(('done', '2026-12-03T13:00:00+00:00'), (published['state'], published['changed']))
+        publish(self.ana_store, self.ana, 'Ana', at(13, 5))
+        self.assertEqual([], apply_changes(self.store, self.bastian, read_members(self.bastian)))  # hers is older
+        self.assertEqual('done', self.ana_tasks()[0].column)
+
     def test_only_the_owner_of_a_task_can_change_it(self):
         with tempfile.TemporaryDirectory() as folder:
             luis_root = Path(folder)

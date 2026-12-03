@@ -166,8 +166,9 @@ def _snapshots(store: Storage, settings: TeamSettings, now: datetime) -> list[di
             applied = settings.applied.get(identity)
             if before and (before["state"], before["solution"]) == current:
                 changed = before["at"]
-            elif applied and (applied["state"], applied["solution"]) == current:
-                changed = applied["at"]
+            elif applied and (applied["state"], applied["solution"]) == current \
+                    and (before is None or _moment(applied["at"]) > _moment(before["at"])):
+                changed = applied["at"]  # just applied; once the owner moved it since, his own move counts
             else:
                 changed = _stamp(now)
             published[identity] = {"state": task.column, "solution": task.solution, "at": changed}
