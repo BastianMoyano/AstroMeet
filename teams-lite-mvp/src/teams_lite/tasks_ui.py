@@ -7,18 +7,23 @@ from __future__ import annotations
 from datetime import date, timedelta
 from pathlib import Path
 
-from PySide6.QtCore import QMimeData, QPoint, Qt, Signal
+from PySide6.QtCore import QDate, QMimeData, QPoint, Qt, Signal
 from PySide6.QtGui import QDrag, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
     QCheckBox,
     QComboBox,
+    QDateEdit,
+    QDialog,
     QFileDialog,
+    QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMenu,
+    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
@@ -34,8 +39,9 @@ from .people import load_people, person_key
 from .people_ui import PeopleDialog
 from .room import EmptyState, SectionHeader
 from .storage import ANY, Storage
-from .tasks import (BOARD_STATES, DEFAULT_BUSINESS_DAYS, PRIORITIES, MeetingTask, list_tasks, set_description, set_done,
-                    set_owner, set_priority, set_solution, set_state)
+from .tasks import (BOARD_STATES, DEFAULT_BUSINESS_DAYS, MANUAL_DIR, PRIORITIES, MeetingTask, add_business_days,
+                    add_manual_task, delete_manual_task, list_tasks, set_description, set_done, set_owner, set_priority,
+                    set_solution, set_state)
 
 _ALL = "__all__"
 _NONE = "__none__"
@@ -95,6 +101,8 @@ def teams_message(tasks: list[MeetingTask], today: date) -> str:
 
 
 def due_tooltip(task: MeetingTask) -> str:
+    if task.manual:
+        return "La fecha que se le puso al agregarla."
     said = f"En la minuta: «{task.due}»." if task.due else "La minuta no da fecha."
     if task.due_estimated:
         said += f" Sin fecha: {DEFAULT_BUSINESS_DAYS} días hábiles después de la reunión."
@@ -166,6 +174,7 @@ class TaskCard(_ClickableCard):
     move_requested = Signal(str)  # board state
     done_toggled = Signal(bool)
     open_requested = Signal()
+    delete_requested = Signal()  # a task added by hand
 
     def __init__(self, task: MeetingTask, today: date, parent: QWidget | None = None):
         super().__init__(parent)
@@ -196,7 +205,10 @@ class TaskCard(_ClickableCard):
             action.setEnabled(state != task.column)
             action.triggered.connect(lambda _checked=False, state=state: self.move_requested.emit(state))
         self.menu.addSeparator()
-        self.menu.addAction("Ver minuta").triggered.connect(lambda _checked=False: self.open_requested.emit())
+        if task.manual:
+            self.menu.addAction("Eliminar tarea").triggered.connect(lambda _checked=False: self.delete_requested.emit())
+        else:
+            self.menu.addAction("Ver minuta").triggered.connect(lambda _checked=False: self.open_requested.emit())
         self.menu_button.setMenu(self.menu)
         top.addWidget(self.menu_button, 0, Qt.AlignmentFlag.AlignTop)
         layout.addLayout(top)
@@ -208,7 +220,8 @@ class TaskCard(_ClickableCard):
         if task.is_overdue(today):
             self.due_label.setObjectName("cardMetaOverdue")
         self.meeting_label = _meta_row(layout, "video", task.title)
-        self.double_clicked.connect(self.open_requested.emit)
+        if not task.manual:  # it has no minutes to open
+            self.double_clicked.connect(self.open_requested.emit)
         self._press: QPoint | None = None
 
     def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt API
@@ -540,6 +553,7 @@ class DetailPanel(QFrame):
         self.meeting_value.setText(task.title + day)
         self.place_value.setText(place)
         self._show_rows(task=True)
+        self.open_button.setVisible(not task.manual)
         self.show()
 
     def show_decision(self, decision: MeetingDecision, today: date, place: str, others: list[str]) -> None:
@@ -555,7 +569,95 @@ class DetailPanel(QFrame):
         self.place_value.setText(place)
         self.others_value.setText("\n".join(f"• {text}" for text in others) or "Es la única de esa reunión.")
         self._show_rows(task=False)
+        self.open_button.show()
         self.show()
+
+
+class AddTaskDialog(QDialog):
+    """«Añadir tarea»: something that came up outside a meeting, filed where the filters point."""
+
+    added = Signal(dict)  # text, owner, due, priority, description, organization_id, project_id
+
+    def __init__(self, store: Storage, owners: list[str], today: date, organization_id: str | None,
+                 project_id: str | None, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.store = store
+        self.setWindowTitle("Añadir tarea")
+        self.setMinimumWidth(420)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(12)
+        form = QFormLayout()
+        form.setSpacing(10)
+        self.text_input = QLineEdit()
+        self.text_input.setPlaceholderText("Qué hay que hacer")
+        form.addRow("Tarea", self.text_input)
+        self.owner_combo = QComboBox()
+        self.owner_combo.setEditable(True)
+        self.owner_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.owner_combo.addItems(owners)
+        self.owner_combo.setEditText("")
+        self.owner_combo.lineEdit().setPlaceholderText("Sin responsable")
+        form.addRow("Responsable", self.owner_combo)
+        self.due_input = QDateEdit()
+        self.due_input.setCalendarPopup(True)
+        self.due_input.setDisplayFormat("dd/MM/yyyy")
+        self.due_input.setDate(QDate(add_business_days(today, DEFAULT_BUSINESS_DAYS)))
+        form.addRow("Fecha", self.due_input)
+        self.priority_combo = QComboBox()
+        for priority in PRIORITIES:
+            self.priority_combo.addItem(PRIORITY_NAMES[priority], priority)
+        self.priority_combo.setCurrentIndex(self.priority_combo.findData("normal"))
+        form.addRow("Prioridad", self.priority_combo)
+        self.organization_combo = QComboBox()
+        self.organization_combo.addItem(VAULT_LABEL, None)
+        for row in store.list_organizations():
+            self.organization_combo.addItem(row["name"], row["id"])
+        self.organization_combo.setCurrentIndex(max(0, self.organization_combo.findData(organization_id)))
+        form.addRow("Organización", self.organization_combo)
+        self.project_combo = QComboBox()
+        form.addRow("Proyecto", self.project_combo)
+        self._fill_projects(project_id)
+        self.description_input = QPlainTextEdit()
+        self.description_input.setObjectName("solutionInput")
+        self.description_input.setPlaceholderText("Más detalle (opcional)")
+        self.description_input.setFixedHeight(80)
+        form.addRow("Descripción", self.description_input)
+        layout.addLayout(form)
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        self.cancel_button = QPushButton("Cancelar")
+        self.cancel_button.setObjectName("ghostButton")
+        buttons.addWidget(self.cancel_button)
+        self.add_button = QPushButton("Añadir")
+        self.add_button.setObjectName("primaryButton")
+        self.add_button.setEnabled(False)
+        buttons.addWidget(self.add_button)
+        layout.addLayout(buttons)
+        self.text_input.textChanged.connect(lambda text: self.add_button.setEnabled(bool(text.strip())))
+        self.organization_combo.currentIndexChanged.connect(lambda _index: self._fill_projects(None))
+        self.cancel_button.clicked.connect(self.reject)
+        self.add_button.clicked.connect(self._add)
+
+    def _fill_projects(self, project_id: str | None) -> None:
+        organization = self.organization_combo.currentData()
+        self.project_combo.clear()
+        self.project_combo.addItem(NO_PROJECT_LABEL, None)
+        if organization is not None:
+            for row in self.store.list_projects(organization):
+                self.project_combo.addItem(row["name"], row["id"])
+        self.project_combo.setCurrentIndex(max(0, self.project_combo.findData(project_id)))
+        self.project_combo.setEnabled(organization is not None)  # a project belongs to an organization
+
+    def _add(self) -> None:
+        if not self.text_input.text().strip():
+            return
+        self.added.emit({"text": self.text_input.text(), "owner": self.owner_combo.currentText(),
+                         "due": self.due_input.date().toPython(), "priority": self.priority_combo.currentData(),
+                         "description": self.description_input.toPlainText(),
+                         "organization_id": self.organization_combo.currentData(),
+                         "project_id": self.project_combo.currentData()})
+        self.accept()
 
 
 class TasksPage(QWidget):
@@ -614,11 +716,18 @@ class TasksPage(QWidget):
         # Replaced in tests: the save dialog is modal. Receives the suggested file name.
         self.choose_export_path = lambda suggested: QFileDialog.getSaveFileName(
             self, "Exportar tareas y decisiones", suggested, "CSV para Excel (*.csv)")[0]
+        # Replaced in tests: the question is modal. Receives the task's text; True deletes it.
+        self.confirm_delete = lambda text: QMessageBox.question(
+            self, "Eliminar tarea", f"¿Eliminar «{text}»? No se puede deshacer.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes
+        self.add_dialog: AddTaskDialog | None = None
 
         self.organization_combo.currentIndexChanged.connect(lambda _index: self._organization_changed())
         self.project_combo.currentIndexChanged.connect(lambda _index: self.refresh())
         self.owner_combo.currentIndexChanged.connect(lambda _index: self.refresh())
         self.copy_button.clicked.connect(self.copy_for_teams)
+        self.add_button.clicked.connect(self.open_add_task)
         self.people_button.clicked.connect(self.open_people)
         self._views.buttonClicked.connect(lambda _button: self.refresh())
         self.export_button.clicked.connect(self.export_section)
@@ -655,6 +764,10 @@ class TasksPage(QWidget):
             row.addWidget(button)
         self.tasks_button.setChecked(True)
         row.addStretch(1)
+        self.add_button = QPushButton("Añadir tarea")
+        self.add_button.setIcon(_icon("plus", "#CDD2F0", 16))
+        self.add_button.setToolTip("Anota una tarea que surgió fuera de una reunión")
+        row.addWidget(self.add_button)
         self.export_button = QPushButton("Exportar…")
         self.export_button.setIcon(_icon("download", "#CDD2F0", 16))
         self.export_button.setToolTip("Guarda las tareas y decisiones de este filtro en un archivo para Excel (CSV)")
@@ -771,12 +884,14 @@ class TasksPage(QWidget):
                 card.open_requested.connect(lambda task=task: self.open_meeting.emit(task.meeting_id))
                 card.move_requested.connect(lambda state, task=task: self.move_task(task, state))
                 card.done_toggled.connect(lambda done, task=task: self._set_done(task, done))
+                card.delete_requested.connect(lambda task=task: self.delete_task(task))
                 cards.append(card)
             column.set_cards(cards, hidden=len(tasks) - len(shown))
         if self._tasks:
             self.stack.setCurrentWidget(self.board)
         else:
-            self.empty_state.setText("No hay tareas aquí todavía. Aparecen cuando una minuta incluye la tabla de Tareas.")
+            self.empty_state.setText("No hay tareas aquí todavía. Aparecen cuando una minuta incluye la tabla de "
+                                     "Tareas, o con «Añadir tarea».")
             self.stack.setCurrentWidget(self.empty_state)
 
     def _show_decisions(self, today: date) -> None:
@@ -831,7 +946,7 @@ class TasksPage(QWidget):
         for card in self.decision_cards:
             card.set_selected(card.decision == decision)
         if task is not None:
-            self.detail.show_task(task, today, self._place.get(task.meeting_id, VAULT_LABEL), self._owner_names)
+            self.detail.show_task(task, today, self._place.get(task.place_key, VAULT_LABEL), self._owner_names)
         elif decision is not None:
             others = [item.text for item in self._decisions
                       if item.meeting_id == decision.meeting_id and item.text != decision.text]
@@ -867,7 +982,7 @@ class TasksPage(QWidget):
             self.refresh()
 
     def _save_selected(self, owner: str, description: str, solution: str) -> None:
-        """Keep the selected task's new owner, description and solution (tasks.json); its minutes' owner needs no copy."""
+        """Keep the selected task's new owner, description and solution; its minutes' owner needs no copy."""
         task = self._selected_task()
         if task is None:
             return
@@ -882,17 +997,52 @@ class TasksPage(QWidget):
         self.refresh()
 
     def _places(self) -> dict[str, str]:
-        """Each meeting's "Organización › Proyecto", for the export, the decision cards and the panel."""
+        """Each meeting's, and each task added by hand's, "Organización › Proyecto" (by `place_key`), for the
+        export, the decision cards and the panel."""
         organizations = {row["id"]: row["name"] for row in self.store.list_organizations()}
         projects = {row["id"]: row["name"] for organization in organizations
                     for row in self.store.list_projects(organization)}
-        places = {}
-        for meeting in self.store.list_meetings():
-            names = [organizations.get(meeting["organization_id"]) or VAULT_LABEL]
-            if meeting["project_id"] in projects:
-                names.append(projects[meeting["project_id"]])
-            places[meeting["id"]] = " › ".join(names)
+
+        def place(organization_id, project_id) -> str:
+            names = [organizations.get(organization_id) or VAULT_LABEL]
+            if project_id in projects:
+                names.append(projects[project_id])
+            return " › ".join(names)
+
+        places = {meeting["id"]: place(meeting["organization_id"], meeting["project_id"])
+                  for meeting in self.store.list_meetings()}
+        places.update((task.place_key, place(task.organization_id, task.project_id))
+                      for task in self._tasks if task.manual)
         return places
+
+    def open_add_task(self) -> None:
+        """«Añadir tarea», filed by default where the organization and project filters point."""
+        organization = _filter_value(self.organization_combo.currentData())
+        project = _filter_value(self.project_combo.currentData()) if organization not in (ANY, None) else None
+        self.add_dialog = AddTaskDialog(self.store, self._owner_names, self.today(),
+                                        None if organization is ANY else organization,
+                                        None if project is ANY else project, self)
+        self.add_dialog.added.connect(self._add_task)
+        self.add_dialog.show()
+
+    def _add_task(self, values: dict) -> None:
+        key = add_manual_task(self.store, values["text"], values["owner"], values["due"],
+                              organization_id=values["organization_id"], project_id=values["project_id"],
+                              today=self.today())
+        folder = self.store.root / MANUAL_DIR
+        if values["priority"] != "normal":
+            set_priority(folder, key, values["priority"])
+        if values["description"].strip():
+            set_description(folder, key, values["description"])
+        self._selection = ("task", MANUAL_DIR, key)  # show what was added
+        self.refresh()
+
+    def delete_task(self, task: MeetingTask) -> None:
+        """Delete a task added by hand, once confirmed; the minutes' tasks come and go with their minutes."""
+        if not task.manual or not self.confirm_delete(task.text):
+            return
+        delete_manual_task(self.store, task.key)
+        self.refresh()
 
     def export_section(self) -> None:
         """Save the tasks (done ones too) and decisions of the current filters as CSV for Excel."""

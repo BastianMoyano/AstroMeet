@@ -3940,6 +3940,66 @@ class TasksSectionUiTests(_DataDirUiCase):
         finally:
             window.close()
 
+    def test_tasks_can_be_added_by_hand_and_deleted(self):
+        from PySide6.QtCore import QDate
+        storage = Storage(self.data)
+        zenith = storage.create_organization('Zenith')
+        storage.create_project(zenith, 'CRM')
+        self._meeting(storage, 'Kickoff', '| Revisar el contrato | Ana | lunes |\n', organization_id=zenith)
+        window = self._tasks_window(date(2026, 12, 1))
+        try:
+            window.side_nav.setCurrentRow(2)
+            page = window.tasks_page
+            page.organization_combo.setCurrentIndex(page.organization_combo.findText('Zenith'))
+            page.add_button.click()
+            dialog = page.add_dialog
+            self.assertFalse(dialog.isHidden())
+            self.assertFalse(dialog.add_button.isEnabled())  # a task needs its text
+            self.assertEqual(date(2026, 12, 8), dialog.due_input.date().toPython())  # 5 business days, as usual
+            self.assertEqual(('Zenith', 'Sin proyecto'),  # where the filters point
+                             (dialog.organization_combo.currentText(), dialog.project_combo.currentText()))
+            self.assertIn('Ana', [dialog.owner_combo.itemText(index) for index in range(dialog.owner_combo.count())])
+            dialog.text_input.setText('Renovar el dominio')
+            self.assertTrue(dialog.add_button.isEnabled())
+            dialog.owner_combo.setEditText('Bea')
+            dialog.due_input.setDate(QDate(2026, 12, 4))
+            dialog.priority_combo.setCurrentIndex(dialog.priority_combo.findText('Alta'))
+            dialog.description_input.setPlainText('Vence el 5.')
+            dialog.add_button.click()
+            self.assertTrue(dialog.isHidden())
+
+            card = self._card(page, 'Renovar el dominio')
+            self.assertEqual(('Bea', 'vie 04/12', 'Agregada a mano', 'Prioridad alta'),
+                             (card.owner_label.text(), card.due_label.text(), card.meeting_label.text(),
+                              card.priority_label.text()))
+            actions = {action.text(): action for action in card.menu.actions() if action.text()}
+            self.assertNotIn('Ver minuta', actions)  # it has no minutes
+            card.clicked.emit()
+            detail = page.detail
+            self.assertTrue(detail.open_button.isHidden())
+            self.assertEqual(('Agregada a mano · mar 01/12', 'Zenith', 'Vence el 5.'),
+                             (detail.meeting_value.text(), detail.place_value.text(),
+                              detail.description_input.toPlainText()))
+            page.organization_combo.setCurrentIndex(page.organization_combo.findText('Todas las organizaciones'))
+            self.assertIn('Renovar el dominio', [row[0] for row in self._rows(page)])
+            page.organization_combo.setCurrentIndex(page.organization_combo.findData('__none__'))  # the Cofre
+            self.assertNotIn('Renovar el dominio', [row[0] for row in self._rows(page)])
+            page.organization_combo.setCurrentIndex(page.organization_combo.findText('Zenith'))
+
+            asked = []
+            page.confirm_delete = lambda text: asked.append(text) or False
+            self._card(page, 'Renovar el dominio').menu.actions()[-1].trigger()  # Eliminar tarea, last
+            self.assertEqual(['Renovar el dominio'], asked)
+            self.assertIn('Renovar el dominio', [row[0] for row in self._rows(page)])
+            page.confirm_delete = lambda text: True
+            self._card(page, 'Renovar el dominio').menu.actions()[-1].trigger()
+            self.assertNotIn('Renovar el dominio', [row[0] for row in self._rows(page)])
+            self.assertTrue(detail.isHidden())
+            self.assertEqual(['Ver minuta'], [action.text() for action in self._card(page, 'Revisar el contrato')
+                                              .menu.actions() if action.text() in ('Ver minuta', 'Eliminar tarea')])
+        finally:
+            window.close()
+
     def test_the_done_column_shows_recently_finished_tasks_unless_all_are_asked_for(self):
         storage = Storage(self.data)
         self._meeting(storage, 'Antigua', '| Enviar el acta | Bea | Realizado |\n',

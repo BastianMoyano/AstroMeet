@@ -102,7 +102,7 @@ def section_csv(tasks: list[MeetingTask], decisions: list[MeetingDecision], toda
     for task in tasks:
         day = f"{task.meeting_day:%d/%m/%Y}" if task.meeting_day else ""
         writer.writerow(["Tarea", task.text, task.owner, _task_due(task), _task_state(task, today), task.title, day,
-                         places.get(task.meeting_id, "")])
+                         places.get(task.place_key, "")])
     for decision in decisions:
         day = f"{decision.day:%d/%m/%Y}"
         writer.writerow(["Decisión", decision.text, "", day, "", decision.title, day,

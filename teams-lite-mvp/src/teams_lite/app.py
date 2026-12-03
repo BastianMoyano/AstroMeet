@@ -813,6 +813,15 @@ QComboBox {
 QComboBox:disabled {
     color: #6E74A6;
 }
+QDateEdit {
+    min-height: 32px;
+    padding: 0 10px;
+    border: 1px solid #3A3F7A;
+    border-radius: 6px;
+    background: #0A1030;
+    color: #EEF0FF;
+    font-size: 13px;
+}
 QComboBox QLineEdit {
     min-height: 0;
     padding: 0;
