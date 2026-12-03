@@ -99,6 +99,7 @@ from .ocr import load_participants, merge_participants, read_teams_names
 from .sharing import PackageError, export_meeting, import_meeting, read_package, suggest_placement
 from .storage import Storage
 from .backup_ui import BackupCard
+from .team_ui import TeamCard
 from .followup import previous_filing
 from .hours_ui import HoursCard
 from .minutes_templates import load_sections
@@ -1106,7 +1107,8 @@ QCheckBox::indicator:disabled {
         image = f'image: url("{path.as_posix()}");'
     except OSError:
         image = ""
-    return rules % image
+    rules += rules.replace("QCheckBox::indicator", "QListWidget::indicator")  # checkable list items too
+    return rules % (image, image)
 
 
 def _dark_palette() -> QPalette:
@@ -1395,6 +1397,9 @@ class MainWindow(QMainWindow):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._refresh)
         self.timer.start(2_000)
+        self.team_timer = QTimer(self)  # colleagues' changes arrive, and this PC's go out, while AstroMeet is open
+        self.team_timer.timeout.connect(self.tasks_page.sync_team)
+        self.team_timer.start(60_000)
         self._call_watcher = CallWatcher()
         self._call_end_watcher = CallEndWatcher()
         self._placeholder_title: tuple[str, str] | None = None  # (meeting, title) waiting for the Teams subject
@@ -1567,6 +1572,7 @@ class MainWindow(QMainWindow):
         self.tasks_page.astro_says.connect(self._say_about_task)
         self.admin_page = self._build_admin_page()
         self.backups_page = self._build_backups_page()
+        self.team_page = self._build_team_page()
         self.mascot_page = self._build_mascot()
         self.settings_page = self._build_settings_page()
 
@@ -1595,6 +1601,7 @@ class MainWindow(QMainWindow):
             "Biblioteca": self.preview_page.header,
             "Tareas": self.tasks_page.header,
             "Organización": self.admin_page.header,
+            "Equipo": self.team_header,
             "Respaldos": self.backups_header,
             "Mascota": self.mascot_page.header,
         }
@@ -1741,6 +1748,22 @@ class MainWindow(QMainWindow):
         layout.addStretch(1)
         self.backup_card.status.connect(self._set_status)
         self.backup_card.restored.connect(self._library_changed)
+        return page
+
+    def _build_team_page(self) -> QWidget:
+        """Equipo: the shared folder through which colleagues see and mark the tasks they own."""
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(32, 20, 32, 24)
+        layout.setSpacing(14)
+        self.team_header = SectionHeader("Equipo")
+        layout.addWidget(self.team_header)
+        self.team_card = TeamCard(self.store, page)
+        layout.addWidget(self.team_card)
+        layout.addStretch(1)
+        self.team_card.status.connect(self._set_status)
+        self.team_card.changed.connect(self.tasks_page.reload_filters)  # its filter and the next sync use it
+        self.tasks_page.team_synced.connect(self.team_card.set_sync_status)
         return page
 
     def start_daily_backup(self) -> None:
@@ -2028,7 +2051,7 @@ class MainWindow(QMainWindow):
             self._settings_tab_shown()
 
     def _build_settings_page(self) -> QWidget:
-        """Configuración: Organización, Respaldos and Mascota, one tab each, every one with its own room."""
+        """Configuración: Organización, Equipo, Respaldos and Mascota, one tab each, every one with its own room."""
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -2040,6 +2063,7 @@ class MainWindow(QMainWindow):
         self.settings_tabs: dict[str, QPushButton] = {}
         group = QButtonGroup(page)
         for name, icon, section in (("Organización", "network", self.admin_page),
+                                    ("Equipo", "user", self.team_page),
                                     ("Respaldos", "archive", self.backups_page),
                                     ("Mascota", "cat", self.mascot_page)):
             button = QPushButton(name)
@@ -2064,9 +2088,11 @@ class MainWindow(QMainWindow):
     def _settings_tab_shown(self) -> None:
         if self.settings_stack.currentWidget() is self.admin_page:
             self.hours_card.refresh()  # meetings may have finished or moved since the last visit
+        elif self.settings_stack.currentWidget() is self.team_page:
+            self.team_card.reload()  # the name, the organizations or the colleagues may have changed
 
     def show_settings(self, name: str) -> None:
-        """Open Configuración on one of its tabs: Organización, Respaldos or Mascota."""
+        """Open Configuración on one of its tabs: Organización, Equipo, Respaldos or Mascota."""
         self.settings_tabs[name].click()
         self.side_nav.setCurrentRow(self.pages.indexOf(self.settings_page))
 

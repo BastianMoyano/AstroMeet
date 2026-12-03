@@ -30,7 +30,9 @@ SECTIONS = {
                "Las tareas que dejaron tus reuniones, en un solo lugar para marcarlas como hechas."),
     "Organización": ("organizacion", "La sala de planificación",
                      "Organiza tus reuniones por organización y proyecto, y mantén todo en orden."),
-    # Respaldos also reuses the planning room's art.
+    # Equipo and Respaldos also reuse the planning room's art.
+    "Equipo": ("organizacion", "La sala del equipo",
+               "Comparte tareas con tus compañeros que también usan AstroMeet, en una carpeta sincronizada."),
     "Respaldos": ("organizacion", "La bóveda de Astro",
                   "Copia tus reuniones cada día a otra carpeta y recupéralas en un PC nuevo."),
     "Mascota": ("mascota", "La habitación de Astro", "Configura cómo te acompaña Astro durante tus reuniones."),

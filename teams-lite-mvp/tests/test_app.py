@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import tempfile
@@ -2707,13 +2708,13 @@ class RoomRedesignTests(unittest.TestCase):
                 self.assertEqual('Configuración', window.side_nav.item(3).text())
                 self.assertFalse(window.side_nav.item(3).icon().isNull())
                 self.assertIs(window.pages.currentWidget(), window.settings_page)
-                self.assertEqual(['Organización', 'Respaldos', 'Mascota'], list(window.settings_tabs))
-                self.assertEqual(['Organización', 'Respaldos', 'Mascota'],
+                self.assertEqual(['Organización', 'Equipo', 'Respaldos', 'Mascota'], list(window.settings_tabs))
+                self.assertEqual(['Organización', 'Equipo', 'Respaldos', 'Mascota'],
                                  [button.text() for button in window.settings_tabs.values()])
                 self.assertTrue(window.settings_tabs['Organización'].isChecked())  # opens on the first one
                 self.assertIs(window.settings_stack.currentWidget(), window.admin_page)
                 for name, page in (('Respaldos', window.backups_page), ('Mascota', window.mascot_page),
-                                   ('Organización', window.admin_page)):
+                                   ('Equipo', window.team_page), ('Organización', window.admin_page)):
                     window.settings_tabs[name].click()
                     self.assertIs(window.settings_stack.currentWidget(), page, name)
                     self.assertTrue(window.settings_tabs[name].isChecked())
@@ -2737,6 +2738,8 @@ class RoomRedesignTests(unittest.TestCase):
                        'Las tareas que dejaron tus reuniones, en un solo lugar para marcarlas como hechas.'),
             'Organización': ('La sala de planificación',
                              'Organiza tus reuniones por organización y proyecto, y mantén todo en orden.'),
+            'Equipo': ('La sala del equipo',
+                       'Comparte tareas con tus compañeros que también usan AstroMeet, en una carpeta sincronizada.'),
             'Respaldos': ('La bóveda de Astro',
                           'Copia tus reuniones cada día a otra carpeta y recupéralas en un PC nuevo.'),
             'Mascota': ('La habitación de Astro', 'Configura cómo te acompaña Astro durante tus reuniones.'),
@@ -4582,6 +4585,194 @@ class TasksSectionUiTests(_DataDirUiCase):
             window.status_label.setText('')
             window._warn_overdue_tasks(date(2026, 11, 30))  # nothing due nor overdue: nothing to say
             self.assertEqual('', window.status_label.text())
+        finally:
+            window.close()
+
+
+
+class TeamTasksUiTests(_DataDirUiCase):
+    """Bastián's AstroMeet (self.other) shares Zenith through a folder (self.out); this window is Ana's."""
+
+    def setUp(self):
+        super().setUp()
+        from datetime import datetime, timezone
+        from teams_lite.speakers import save_local_name
+        from teams_lite.team import load_team_settings, publish, save_team_settings
+        self.at = lambda hour, minute=0: datetime(2026, 12, 3, hour, minute, tzinfo=timezone.utc)
+        self.owner = Storage(self.other)
+        zenith = self.owner.create_organization('Zenith')
+        self.owner_meeting = self.owner.create_meeting('Daily CRM', organization_id=zenith)
+        self.owner.finish_meeting(self.owner_meeting)
+        self._minutes('| Migrar el CRM | Ana | 04/12/2026 |\n| Llamar al cliente | Luis | 04/12/2026 |\n')
+        self.owner_team = load_team_settings(self.other)
+        self.owner_team.folder, self.owner_team.organizations = str(self.out), [zenith]
+        save_team_settings(self.other, self.owner_team)
+        publish(self.owner, self.owner_team, 'Bastián', self.at(10))
+        save_local_name(self.data, 'Ana')
+        mine = load_team_settings(self.data)
+        mine.folder = str(self.out)
+        save_team_settings(self.data, mine)
+
+    def _minutes(self, rows):
+        (self.other / self.owner_meeting / 'minutes.md').write_text(TasksSectionUiTests.TABLE + rows, encoding='utf-8')
+
+    def _window(self):
+        window = super()._window()
+        window.tasks_page.today = lambda: date(2026, 12, 3)
+        window.tasks_page.now = lambda: self.at(11)
+        return window
+
+    @staticmethod
+    def _texts(page, state='pending'):
+        return [card.task.text for card in page.columns[state].cards]
+
+    def test_a_colleagues_shared_task_shows_as_hers_and_she_can_mark_it(self):
+        from teams_lite.tasks import list_tasks
+        from teams_lite.team import apply_changes, load_team_settings, read_members
+        window = self._window()
+        try:
+            window.side_nav.setCurrentRow(2)
+            page = window.tasks_page
+            self.assertEqual(['Migrar el CRM'], self._texts(page))
+            card = TasksSectionUiTests._card(page, 'Migrar el CRM')
+            self.assertEqual('Del equipo · de Bastián', card.team_label.text())
+            self.assertEqual([], [action.text() for action in card.menu.actions()
+                                  if action.text() in ('Ver minuta', 'Eliminar tarea')])  # minutes are on his PC
+
+            page.organization_combo.setCurrentIndex(page.organization_combo.findText('Del equipo'))
+            self.assertEqual(['Migrar el CRM'], self._texts(page))
+
+            TasksSectionUiTests._card(page, 'Migrar el CRM').check.setChecked(True)
+            self.assertEqual(['Migrar el CRM'], self._texts(page, 'done'))
+            TasksSectionUiTests._card(page, 'Migrar el CRM').clicked.emit()
+            detail = page.detail
+            self.assertEqual('Del equipo · de Bastián', detail.heading.text())
+            self.assertEqual('Zenith', detail.place_value.text())
+            self.assertFalse(detail.owner_combo.isEnabled())  # owner, priority and description stay his
+            self.assertFalse(detail.priority_combo.isEnabled())
+            self.assertTrue(detail.description_input.isReadOnly())
+            self.assertTrue(detail.open_button.isHidden())
+            detail.solution_input.setPlainText('Migrado con el script')
+            detail.save_button.click()
+            self.assertEqual([{'state': 'done', 'solution': 'Migrado con el script',
+                               'at': '2026-12-03T11:00:00+00:00'}],
+                             list(load_team_settings(self.data).changes.values()))
+        finally:
+            window.close()
+
+        self.assertEqual([('Ana', 'Migrar el CRM', 'done')],
+                         apply_changes(self.owner, self.owner_team, read_members(self.owner_team)))
+        task = next(task for task in list_tasks(self.owner) if task.text == 'Migrar el CRM')
+        self.assertEqual((True, 'Migrado con el script'), (task.done, task.solution))
+
+    def test_the_team_syncs_every_minute_without_losing_her_edits(self):
+        from teams_lite.team import publish
+        window = self._window()
+        try:
+            window.side_nav.setCurrentRow(2)
+            page = window.tasks_page
+            self.assertEqual(60_000, window.team_timer.interval())
+            self.assertTrue(window.team_timer.isActive())
+            self._minutes('| Migrar el CRM | Ana | 04/12/2026 |\n| Enviar el acta | Ana | 07/12/2026 |\n')
+            publish(self.owner, self.owner_team, 'Bastián', self.at(12))
+            TasksSectionUiTests._card(page, 'Migrar el CRM').clicked.emit()
+            page.detail.solution_input.setPlainText('a medias')
+            window.team_timer.timeout.emit()
+            self.assertEqual(['Migrar el CRM'], self._texts(page))  # not while she edits
+            self.assertEqual('a medias', page.detail.solution_input.toPlainText())
+            page.detail.drop_edits()
+            page.close_detail()
+            window.team_timer.timeout.emit()
+            self.assertEqual(['Migrar el CRM', 'Enviar el acta'], self._texts(page))
+        finally:
+            window.close()
+
+    def test_a_damaged_team_file_never_keeps_the_app_from_opening(self):
+        (self.out / 'astromeet-equipo' / 'anidado.json').write_text('[' * 100000, encoding='utf-8')
+        window = self._window()
+        try:
+            window.side_nav.setCurrentRow(2)
+            self.assertEqual(['Migrar el CRM'], self._texts(window.tasks_page))
+        finally:
+            window.close()
+
+    def test_without_her_name_the_section_says_why_nothing_comes_from_the_team(self):
+        from teams_lite.speakers import save_local_name
+        save_local_name(self.data, '')
+        window = self._window()
+        try:
+            window.side_nav.setCurrentRow(2)
+            page = window.tasks_page
+            self.assertEqual([], [card.task.text for column in page.columns.values() for card in column.cards])
+            page.organization_combo.setCurrentIndex(page.organization_combo.findText('Del equipo'))
+            self.assertIs(page.stack.currentWidget(), page.empty_state)
+            self.assertIn('Tu nombre en la transcripción', page.empty_state.text())
+        finally:
+            window.close()
+
+
+
+class TeamSettingsUiTests(_DataDirUiCase):
+    def test_the_team_tab_chooses_the_folder_and_what_is_shared(self):
+        from datetime import datetime, timezone
+        from teams_lite.speakers import save_local_name
+        from teams_lite.team import TEAM_DIR, TEAM_FILE, load_team_settings, publish, save_team_settings
+        storage = Storage(self.data)
+        zenith = storage.create_organization('Zenith')
+        storage.create_organization('Privada')
+        meeting = storage.create_meeting('Daily', organization_id=zenith)
+        storage.finish_meeting(meeting)
+        (self.data / meeting / 'minutes.md').write_text(
+            TasksSectionUiTests.TABLE + '| Migrar el CRM | Ana | 04/12/2026 |\n', encoding='utf-8')
+        colleague = load_team_settings(self.other)
+        colleague.folder = str(self.out)
+        save_team_settings(self.other, colleague)
+        publish(Storage(self.other), colleague, 'Ana', datetime(2026, 12, 3, 10, tzinfo=timezone.utc))
+
+        window = self._window()
+        try:
+            window.show_settings('Equipo')
+            card = window.team_card
+            self.assertTrue(card.isVisibleTo(window))
+            self.assertEqual('Sin carpeta: elige una para compartir tareas con tu equipo.', card.folder_label.text())
+            self.assertFalse(card.organization_list.isEnabled())
+            self.assertFalse(card.leave_button.isEnabled())
+            self.assertIn('Tu nombre en la transcripción', card.name_label.text())
+            self.assertFalse((self.data / TEAM_FILE).exists())  # nothing is kept until a folder is chosen
+
+            card.choose_folder = lambda: str(self.out)
+            card.change_button.click()
+            self.assertEqual(f'Carpeta: {self.out}', card.folder_label.text())
+            self.assertRegex(card.members_label.text(), r'^También en la carpeta: Ana \(\d\d/\d\d \d\d:\d\d\)\.$')
+            self.assertIn('Mantener siempre en este dispositivo', card.hint.text())  # OneDrive Files On-Demand
+            window.tasks_page.refresh()
+            self.assertRegex(card.sync_label.text(), r'^Última sincronización: \d\d/\d\d \d\d:\d\d$')
+            window.team_card.settings.folder = ''  # what the card shows when the folder goes away
+            window.tasks_page.team_synced.emit(datetime(2026, 12, 3, 12, tzinfo=timezone.utc), 'No se encuentra')
+            self.assertIn('No se encuentra', card.sync_label.text())
+            items = [card.organization_list.item(row) for row in range(card.organization_list.count())]
+            self.assertEqual([('Privada', False), ('Zenith', False)],
+                             [(item.text(), item.checkState() == Qt.CheckState.Checked) for item in items])
+            self.assertEqual(['Del equipo'], [window.tasks_page.organization_combo.itemText(row)
+                                              for row in range(window.tasks_page.organization_combo.count())
+                                              if window.tasks_page.organization_combo.itemText(row) == 'Del equipo'])
+
+            items[1].setCheckState(Qt.CheckState.Checked)
+            settings = load_team_settings(self.data)
+            self.assertEqual([zenith], settings.organizations)
+            mine = self.out / TEAM_DIR / f'{settings.member_id}.json'
+            self.assertEqual(['Migrar el CRM'],
+                             [task['text'] for task in json.loads(mine.read_text(encoding='utf-8'))['tasks']])
+
+            save_local_name(self.data, 'Bastián')
+            window.show_settings('Respaldos')
+            window.show_settings('Equipo')  # coming back reads the name again
+            self.assertIn('«Bastián»', card.name_label.text())
+
+            card.leave_button.click()
+            self.assertFalse(mine.exists())  # colleagues stop seeing this PC's tasks
+            self.assertEqual('', load_team_settings(self.data).folder)
+            self.assertEqual(-1, window.tasks_page.organization_combo.findText('Del equipo'))
         finally:
             window.close()
 
