@@ -69,6 +69,7 @@ COLUMN_ICONS = {"pending": ("list", "#B9A4FF"), "progress": ("play", "#7DB7FF"),
                 "done": ("check", "#63D69A")}
 OVERDUE_COLOR = "#F87171"  # the app's danger color
 COLUMN_MIN_WIDTH = 220  # narrower windows scroll the board sideways instead of squeezing the cards
+DAY_MIN_WIDTH = 260  # a card needs about 230 px; Semana scrolls sideways instead of cutting its cards
 _WEEKDAYS = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 # What Hechas shows, by the day each task was finished; the first one is the default. 0 means all of them.
 DONE_RANGES = (("Últimos 7 días", 7), ("Últimos 30 días", 30), ("Todas", 0))
@@ -466,6 +467,67 @@ class DecisionCard(_ClickableCard):
         return " · ".join(label.text() for label in self.context_labels)
 
 
+class DayColumn(QFrame):
+    """A day of Semana (or its Atrasadas): its title and count, then its cards, scrolling on their own."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setObjectName("kanbanColumn")
+        self.setProperty("today", False)
+        self.setMinimumWidth(DAY_MIN_WIDTH)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 12, 10, 10)
+        layout.setSpacing(10)
+        header = QHBoxLayout()
+        header.setContentsMargins(6, 0, 4, 0)
+        header.setSpacing(8)
+        self.title = QLabel()
+        self.title.setObjectName("columnTitle")
+        header.addWidget(self.title, 1)
+        self.count_label = QLabel("0")
+        self.count_label.setObjectName("countBadge")
+        header.addWidget(self.count_label)
+        layout.addLayout(header)
+        scroll = QScrollArea()
+        scroll.setObjectName("pageScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.viewport().setObjectName("pageViewport")
+        body = QWidget()
+        body.setObjectName("pageContent")
+        self._cards_layout = QVBoxLayout(body)
+        self._cards_layout.setContentsMargins(0, 0, 0, 0)
+        self._cards_layout.setSpacing(10)
+        self.empty_label = QLabel("Sin tareas")
+        self.empty_label.setObjectName("columnEmpty")
+        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._cards_layout.addWidget(self.empty_label)
+        self._cards_layout.addStretch(1)
+        scroll.setWidget(body)
+        layout.addWidget(scroll, 1)
+        self.cards: list[TaskCard] = []
+
+    def show_day(self, title: str, cards: list[TaskCard], *, today: bool = False) -> None:
+        for card in self.cards:
+            self._cards_layout.removeWidget(card)
+            card.hide()
+            card.deleteLater()  # it may be the card whose signal is running
+        self.title.setText(title)
+        self.setProperty("today", today)
+        _restyle(self)
+        self.cards = list(cards)
+        for index, card in enumerate(self.cards):
+            self._cards_layout.insertWidget(index, card)
+        self.empty_label.setVisible(not self.cards)
+        self.count_label.setText(str(len(self.cards)))
+
+
+def week_start(day: date) -> date:
+    """The Monday of the week of `day`."""
+    return day - timedelta(days=day.weekday())
+
+
 class DetailPanel(QFrame):
     """The side panel: a task's or a decision's detail, next to the board."""
 
@@ -805,8 +867,9 @@ class TasksPage(QWidget):
         self._decisions_layout.setSpacing(10)
         self._decisions_layout.addStretch(1)
         self.decisions_view = self._scroll(self._decisions_body, sideways=False)
+        self.week_view = self._build_week_view()
         self.stack = QStackedWidget()
-        for widget in (self.board, self.empty_state, self.decisions_view):
+        for widget in (self.board, self.empty_state, self.decisions_view, self.week_view):
             self.stack.addWidget(widget)
         body.addWidget(self.stack, 1)
         self.detail = DetailPanel()
@@ -820,6 +883,7 @@ class TasksPage(QWidget):
         self._owner_names: list[str] = []  # everyone a task can be given to: the owners and the people
         self._scope_tasks: list[MeetingTask] = []  # the tasks of this organization and project, any owner
         self._selection: tuple[str, str, str] | None = None  # ("task", meeting, key) or ("decision", meeting, text)
+        self._week: date | None = None  # the Monday Semana shows; None follows today
         # Replaced in tests: the save dialog is modal. Receives the suggested file name.
         self.choose_export_path = lambda suggested: QFileDialog.getSaveFileName(
             self, "Exportar tareas y decisiones", suggested, "CSV para Excel (*.csv)")[0]
@@ -864,9 +928,12 @@ class TasksPage(QWidget):
         divider.setObjectName("statDivider")
         row.addWidget(divider)
         self.tasks_button = QPushButton("Tareas")
+        self.week_button = QPushButton("Semana")
+        self.week_button.setToolTip("Las tareas de este filtro por día, de lunes a viernes")
         self.decisions_button = QPushButton("Decisiones")
         self._views = QButtonGroup(self)
-        for button, icon in ((self.tasks_button, "list"), (self.decisions_button, "flag")):
+        for button, icon in ((self.tasks_button, "list"), (self.week_button, "calendar"),
+                             (self.decisions_button, "flag")):
             button.setCheckable(True)
             button.setObjectName("ghostButton")
             button.setIcon(_icon(icon, "#CDD2F0", 16))
@@ -888,6 +955,60 @@ class TasksPage(QWidget):
             "Copia las tareas que muestra Hechas, con su solución, para pegarlas en un chat")
         row.addWidget(self.copy_solved_button)
         return bar
+
+    def _build_week_view(self) -> QWidget:
+        """Semana: the week's days from Monday to Friday, with Atrasadas first in the current week."""
+        view = QWidget()
+        layout = QVBoxLayout(view)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
+        bar = QHBoxLayout()
+        bar.setSpacing(8)
+        self.previous_week_button = QPushButton("‹ Anterior")
+        self.this_week_button = QPushButton("Esta semana")
+        self.next_week_button = QPushButton("Siguiente ›")
+        self.week_label = QLabel()
+        self.week_label.setObjectName("sectionTitle")
+        bar.addWidget(self.week_label, 1)
+        for button, step in ((self.previous_week_button, -1), (self.this_week_button, 0), (self.next_week_button, 1)):
+            button.setObjectName("ghostButton")
+            button.clicked.connect(lambda _checked=False, step=step: self.show_week(step))
+            bar.addWidget(button)
+        layout.addLayout(bar)
+        days = QWidget()
+        days.setObjectName("pageContent")
+        row = QHBoxLayout(days)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(12)
+        self.day_columns = [DayColumn() for _ in range(6)]  # Atrasadas, then Monday to Friday
+        for column in self.day_columns:
+            row.addWidget(column, 1)
+        layout.addWidget(self._scroll(days, sideways=True), 1)
+        return view
+
+    def show_week(self, step: int) -> None:
+        """Move Semana a week back (-1) or ahead (1), or back to this week (0)."""
+        current = self._week or week_start(self.today())
+        self._week = None if step == 0 else current + timedelta(weeks=step)
+        self.refresh()
+
+    def _show_week(self, today: date) -> None:
+        monday = self._week or week_start(today)
+        friday = monday + timedelta(days=4)
+        self.week_label.setText(f"Semana del {_short_day(monday, today)} al {_short_day(friday, today)}")
+        tasks = sorted(self._tasks, key=lambda task: PRIORITIES.index(task.priority))  # stable within a level
+        late = [task for task in tasks if not task.done and task.due_date < monday] \
+            if monday == week_start(today) else []
+        atrasadas = self.day_columns[0]
+        atrasadas.show_day("Atrasadas", [self._task_card(task, today) for task in late])
+        atrasadas.setVisible(bool(late))
+        for offset, column in enumerate(self.day_columns[1:]):
+            day = monday + timedelta(days=offset)
+            last = monday + timedelta(days=6) if offset == 4 else day  # the weekend's go on Friday
+            shown = [task for task in tasks if day <= task.due_date <= last]
+            column.show_day(_short_day(day, today), [self._task_card(task, today) for task in shown],
+                            today=day == today)
+        self.stack.setCurrentWidget(self.week_view)
 
     def _build_filters(self) -> QHBoxLayout:
         filters = QHBoxLayout()
@@ -985,6 +1106,8 @@ class TasksPage(QWidget):
         self.copy_solved_button.setEnabled(not showing_decisions and bool(self._solved(today)))
         if showing_decisions:
             self._show_decisions(today)
+        elif self.week_button.isChecked():
+            self._show_week(today)
         else:
             self._show_board(today)
         self._show_selection(today)
@@ -997,13 +1120,7 @@ class TasksPage(QWidget):
             since = column.since(today)
             shown = [task for task in tasks if since is None or task.done_on is None or task.done_on >= since]
             for task in shown:
-                card = TaskCard(task, today)
-                card.clicked.connect(lambda task=task: self.select(("task", task.meeting_id, task.key)))
-                card.open_requested.connect(lambda task=task: self.open_meeting.emit(task.meeting_id))
-                card.move_requested.connect(lambda state, task=task: self.move_task(task, state))
-                card.done_toggled.connect(lambda done, task=task: self._set_done(task, done))
-                card.delete_requested.connect(lambda task=task: self.delete_task(task))
-                cards.append(card)
+                cards.append(self._task_card(task, today))
             column.set_cards(cards, hidden=len(tasks) - len(shown))
         if self._tasks:
             self.stack.setCurrentWidget(self.board)
@@ -1011,6 +1128,16 @@ class TasksPage(QWidget):
             self.empty_state.setText("No hay tareas aquí todavía. Aparecen cuando una minuta incluye la tabla de "
                                      "Tareas, o con «Añadir tarea».")
             self.stack.setCurrentWidget(self.empty_state)
+
+    def _task_card(self, task: MeetingTask, today: date) -> TaskCard:
+        """A task's card, wired to the page: select it, open its minutes, move, finish or delete it."""
+        card = TaskCard(task, today)
+        card.clicked.connect(lambda task=task: self.select(("task", task.meeting_id, task.key)))
+        card.open_requested.connect(lambda task=task: self.open_meeting.emit(task.meeting_id))
+        card.move_requested.connect(lambda state, task=task: self.move_task(task, state))
+        card.done_toggled.connect(lambda done, task=task: self._set_done(task, done))
+        card.delete_requested.connect(lambda task=task: self.delete_task(task))
+        return card
 
     def _show_decisions(self, today: date) -> None:
         for card in self.decision_cards:
@@ -1057,7 +1184,7 @@ class TasksPage(QWidget):
         showing_decisions = self.decisions_button.isChecked()
         task = None if showing_decisions else self._selected_task()
         decision = self._selected_decision() if showing_decisions else None
-        for column in self.columns.values():
+        for column in [*self.columns.values(), *self.day_columns]:
             for card in column.cards:
                 card.set_selected(task is not None and card.task.key == task.key
                                   and card.task.meeting_id == task.meeting_id)

@@ -4264,6 +4264,64 @@ class TasksSectionUiTests(_DataDirUiCase):
         finally:
             window.close()
 
+    def test_week_view_shows_the_tasks_by_day_from_monday_to_friday(self):
+        storage = Storage(self.data)
+        self._meeting(storage, 'Daily CRM',
+                      '| Migrar el CRM | Luis | 04/12/2026 |\n| Llamar al cliente | Ana | 01/12/2026 |\n'
+                      '| Revisar el contrato | Ana | 25/11/2026 |\n| Enviar el acta | Bea | 08/12/2026 |\n'
+                      '| Cerrar el mes | Luis | 05/12/2026 |\n')
+        window = self._tasks_window(date(2026, 12, 3))  # a Thursday
+        try:
+            window.side_nav.setCurrentRow(2)
+            page = window.tasks_page
+
+            def days():
+                return [(column.title.text(), [card.task.text for card in column.cards])
+                        for column in page.day_columns if not column.isHidden()]
+
+            self.assertEqual('Semana', page.week_button.text())
+            page.week_button.click()
+            self.assertIs(page.stack.currentWidget(), page.week_view)
+            self.assertEqual('Semana del lun 30/11 al vie 04/12', page.week_label.text())
+            self.assertEqual([('Atrasadas', ['Revisar el contrato']),  # pending from before this Monday
+                              ('lun 30/11', []), ('mar 01/12', ['Llamar al cliente']), ('mié 02/12', []),
+                              ('jue 03/12', []),
+                              ('vie 04/12', ['Migrar el CRM', 'Cerrar el mes'])],  # Saturday's goes on Friday
+                             days())
+            self.assertEqual([False, False, False, False, True, False],
+                             [bool(column.property('today')) for column in page.day_columns if not column.isHidden()])
+
+            page.owner_combo.setCurrentIndex(page.owner_combo.findText('Ana'))  # one person's week
+            self.assertEqual([('Atrasadas', ['Revisar el contrato']), ('lun 30/11', []),
+                              ('mar 01/12', ['Llamar al cliente']), ('mié 02/12', []), ('jue 03/12', []),
+                              ('vie 04/12', [])], days())
+            page.owner_combo.setCurrentIndex(0)
+
+            page.next_week_button.click()
+            self.assertEqual('Semana del lun 07/12 al vie 11/12', page.week_label.text())
+            self.assertEqual([('lun 07/12', []), ('mar 08/12', ['Enviar el acta']), ('mié 09/12', []),
+                              ('jue 10/12', []), ('vie 11/12', [])], days())  # no Atrasadas outside this week
+            page.previous_week_button.click()
+            page.previous_week_button.click()
+            self.assertEqual('Semana del lun 23/11 al vie 27/11', page.week_label.text())
+            self.assertEqual(['Revisar el contrato'], dict(days())['mié 25/11'])
+            page.this_week_button.click()
+            self.assertEqual('Semana del lun 30/11 al vie 04/12', page.week_label.text())
+
+            card = next(card for column in page.day_columns for card in column.cards
+                        if card.task.text == 'Migrar el CRM')
+            card.clicked.emit()  # the same detail panel as on the board
+            self.assertFalse(page.detail.isHidden())
+            self.assertEqual('Migrar el CRM', page.detail.title.text())
+            self.assertTrue(card.property('selected'))
+            card.done_toggled.emit(True)  # and the same actions
+            self.assertTrue(next(task for task in page._tasks if task.text == 'Migrar el CRM').done)
+
+            page.tasks_button.click()
+            self.assertIs(page.stack.currentWidget(), page.board)
+        finally:
+            window.close()
+
     def test_copy_what_was_solved_for_teams(self):
         from teams_lite.tasks import set_done, set_solution, task_key
         storage = Storage(self.data)

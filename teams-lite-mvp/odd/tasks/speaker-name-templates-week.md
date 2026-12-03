@@ -9,11 +9,12 @@ Objective: three features the user picked after 0.15.1. Branches stacked on `mai
 
 ## Tasks
 - T1 S1 — speaker name — inline — done, `3563b12` (RED: missing `load_local_name`, `recorder`; GREEN: 462 tests OK)
-- T2 S2 — minutes templates — inline — done (RED: no `minutes_templates`, no `sections`; GREEN: 468 tests OK)
-- T3 S3 — week view — inline — pending
+- T2 S2 — minutes templates — inline — done, `39cca66` (RED: no `minutes_templates`, no `sections`; GREEN: 468 tests OK)
+- T3 S3 — week view — inline — done, `46fc965` (RED: no `week_button`; GREEN: 469 tests OK)
 
 Route evidence: T1 and T2 both edit `minutes.py` and `app.py`, so they are not disjoint. T3 is disjoint, but it is small enough to stay inline. No parallel writers.
 
 ## Log
 - L1 (2026-12-03, user): "4. Vista «Mi semana». Las tareas de una persona en una línea de tiempo de lunes a viernes, además del Kanban. 5. Plantillas de minuta por organización. Que cada cliente tenga sus secciones propias, por ejemplo Riesgos o Próxima reunión, y que la IA las respete al generar. tambien en la grabacion  que pueda configar el nombre del hablate osea yo el local para que no diga remoto/local si no mi nombre esto configurable ya que puede ver hartas personas usando esta app"
 - L2: The forecast is about 700 authored changed lines across three PRs.
+- L3: All three are done with tests (469 OK) and offscreen screenshots of the Organización card and Semana. Semana columns are 260 px minimum, because a card needs about 230 px. Risk: none for all three: new optional arguments and new data files, and the board cards moved to one shared builder that its existing tests cover. Next: push and open the stacked PRs when the user says so.
