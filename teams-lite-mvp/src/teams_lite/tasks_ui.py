@@ -262,9 +262,23 @@ class _ClickableCard(QFrame):
         self.double_clicked.emit()
 
 
-def team_caption(task: MeetingTask) -> str:
-    """Where a colleague's shared task comes from, e.g. "Del equipo · de Bastián"."""
-    return f"Del equipo · de {task.team_from}"
+def team_caption(task: MeetingTask, *, place: bool = False) -> str:
+    """Where a colleague's shared task comes from, e.g. "Del equipo · de Bastián", with its place on their PC
+    ("· Zenith › CRM") when asked."""
+    caption = f"Del equipo · de {task.team_from}"
+    return f"{caption} · {task.team_place}" if place and task.team_place else caption
+
+
+def _team_place_matches(task: MeetingTask, organization: str, project: str | None) -> bool:
+    """Whether a colleague's task is filed, on their PC, in an organization (and project) named like this one's:
+    case, accents and spacing aside. `project` None means no project; ANY, any project."""
+    names = task.team_place.split(" › ", 1)
+    if person_key(names[0]) != person_key(organization):
+        return False
+    if project is ANY:
+        return True
+    team_project = names[1] if len(names) > 1 else ""  # "" when it has no project, like `project` None
+    return person_key(team_project) == person_key(project or "")
 
 
 class TaskCard(_ClickableCard):
@@ -321,7 +335,7 @@ class TaskCard(_ClickableCard):
         if task.is_overdue(today):
             self.due_label.setObjectName("cardMetaOverdue")
         self.meeting_label = _meta_row(layout, "video", task.title)
-        self.team_label = _meta_row(layout, "network", team_caption(task)) if task.team_id else None
+        self.team_label = _meta_row(layout, "network", team_caption(task, place=True)) if task.team_id else None
         if not (task.manual or task.team_id):  # it has no minutes to open here
             self.double_clicked.connect(self.open_requested.emit)
         self._press: QPoint | None = None
@@ -1161,6 +1175,10 @@ class TasksPage(QWidget):
         self._synced_team = None
         if organization is ANY and project is ANY:  # «Todas las organizaciones» or «Del equipo»
             tasks = tasks + self._team
+        elif organization is not None:  # one of this PC's organizations: also the team's of the same name
+            project_name = ANY if project is ANY else None if project is None else self.project_combo.currentText()
+            tasks = tasks + [task for task in self._team
+                             if _team_place_matches(task, self.organization_combo.currentText(), project_name)]
         self._scope_tasks = tasks
         owner = self._reload_owners(tasks)
         if owner != _ALL:

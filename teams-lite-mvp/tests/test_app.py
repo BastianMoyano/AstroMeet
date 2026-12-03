@@ -4635,7 +4635,7 @@ class TeamTasksUiTests(_DataDirUiCase):
             page = window.tasks_page
             self.assertEqual(['Migrar el CRM'], self._texts(page))
             card = TasksSectionUiTests._card(page, 'Migrar el CRM')
-            self.assertEqual('Del equipo · de Bastián', card.team_label.text())
+            self.assertEqual('Del equipo · de Bastián · Zenith', card.team_label.text())  # where it is on his PC
             self.assertEqual([], [action.text() for action in card.menu.actions()
                                   if action.text() in ('Ver minuta', 'Eliminar tarea')])  # minutes are on his PC
 
@@ -4664,6 +4664,39 @@ class TeamTasksUiTests(_DataDirUiCase):
                          apply_changes(self.owner, self.owner_team, read_members(self.owner_team)))
         task = next(task for task in list_tasks(self.owner) if task.text == 'Migrar el CRM')
         self.assertEqual((True, 'Migrado con el script'), (task.done, task.solution))
+
+    def test_her_organization_filter_also_shows_the_teams_tasks_of_the_same_name(self):
+        from teams_lite.library_ui import NO_PROJECT_LABEL
+        from teams_lite.team import publish
+        crm = self.owner.create_project(self.owner_team.organizations[0], 'CRM')
+        filed = self.owner.create_meeting('Daily CRM', organization_id=self.owner_team.organizations[0],
+                                          project_id=crm)
+        self.owner.finish_meeting(filed)
+        (self.other / filed / 'minutes.md').write_text(
+            TasksSectionUiTests.TABLE + '| Enviar el acta | Ana | 07/12/2026 |\n', encoding='utf-8')
+        publish(self.owner, self.owner_team, 'Bastián', self.at(10, 30))
+        mine = Storage(self.data)
+        zenith = mine.create_organization('zenith')  # her own organizations, named alike: case and accents aside
+        mine.create_project(zenith, 'crm')
+        mine.create_organization('Otra')
+        window = self._window()
+        try:
+            window.side_nav.setCurrentRow(2)
+            page = window.tasks_page
+            self.assertEqual('Del equipo · de Bastián · Zenith › CRM',
+                             TasksSectionUiTests._card(page, 'Enviar el acta').team_label.text())
+            page.organization_combo.setCurrentIndex(page.organization_combo.findText('zenith'))
+            self.assertEqual(['Enviar el acta', 'Migrar el CRM'], sorted(self._texts(page)))
+            page.project_combo.setCurrentIndex(page.project_combo.findText('crm'))
+            self.assertEqual(['Enviar el acta'], self._texts(page))
+            page.project_combo.setCurrentIndex(page.project_combo.findText(NO_PROJECT_LABEL))
+            self.assertEqual(['Migrar el CRM'], self._texts(page))
+            page.organization_combo.setCurrentIndex(page.organization_combo.findText('Otra'))
+            self.assertEqual([], self._texts(page))
+            page.organization_combo.setCurrentIndex(page.organization_combo.findText('Cofre de reuniones'))
+            self.assertEqual([], self._texts(page))  # the Cofre is never shared
+        finally:
+            window.close()
 
     def test_the_team_syncs_every_minute_without_losing_her_edits(self):
         from teams_lite.team import publish
