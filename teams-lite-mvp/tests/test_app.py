@@ -3896,6 +3896,50 @@ class TasksSectionUiTests(_DataDirUiCase):
         finally:
             window.close()
 
+    def test_a_tasks_priority_orders_its_column_and_its_description_is_saved(self):
+        storage = Storage(self.data)
+        self._meeting(storage, 'Kickoff', '| Revisar el contrato | Ana | lunes |\n| Migrar el CRM | Luis | viernes |\n'
+                      '| Llamar al cliente | Bea | hoy |\n')
+        window = self._tasks_window(date(2026, 12, 1))
+        try:
+            window.side_nav.setCurrentRow(2)
+            page = window.tasks_page
+            self.assertEqual(['Revisar el contrato', 'Migrar el CRM', 'Llamar al cliente'],
+                             [row[0] for row in self._rows(page)])
+            self.assertEqual('Prioridad media', self._card(page, 'Migrar el CRM').priority_label.text())
+
+            self._card(page, 'Llamar al cliente').clicked.emit()
+            detail = page.detail
+            combo = detail.priority_combo
+            self.assertEqual(['Alta', 'Media', 'Baja'], [combo.itemText(index) for index in range(combo.count())])
+            self.assertEqual('Media', combo.currentText())
+            combo.setCurrentIndex(combo.findText('Alta'))
+            combo.activated.emit(combo.currentIndex())  # saved at once, like the column
+            self._card(page, 'Revisar el contrato').clicked.emit()
+            detail.priority_combo.setCurrentIndex(detail.priority_combo.findText('Baja'))
+            detail.priority_combo.activated.emit(detail.priority_combo.currentIndex())
+            self.assertEqual(['Llamar al cliente', 'Migrar el CRM', 'Revisar el contrato'],
+                             [row[0] for row in self._rows(page)])  # Alta first, Baja last
+            self.assertEqual('Prioridad alta', self._card(page, 'Llamar al cliente').priority_label.text())
+
+            self.assertEqual('', detail.description_input.toPlainText())
+            detail.description_input.setPlainText('Pedir la versión firmada.')
+            self.assertTrue(detail.save_button.isEnabled())
+            detail.save_button.click()
+            self.assertFalse(detail.save_button.isEnabled())
+        finally:
+            window.close()
+
+        window = self._window()
+        try:
+            window.side_nav.setCurrentRow(2)
+            page = window.tasks_page
+            self._card(page, 'Revisar el contrato').clicked.emit()
+            self.assertEqual(('Baja', 'Pedir la versión firmada.'),
+                             (page.detail.priority_combo.currentText(), page.detail.description_input.toPlainText()))
+        finally:
+            window.close()
+
     def test_the_done_column_shows_recently_finished_tasks_unless_all_are_asked_for(self):
         storage = Storage(self.data)
         self._meeting(storage, 'Antigua', '| Enviar el acta | Bea | Realizado |\n',

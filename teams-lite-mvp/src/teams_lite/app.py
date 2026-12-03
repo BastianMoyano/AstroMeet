@@ -274,6 +274,19 @@ QLabel#cardMetaOverdue {
     font-size: 12px;
     font-weight: 600;
 }
+QLabel#cardPriority_high {
+    color: #F7C948;
+    font-size: 12px;
+    font-weight: 600;
+}
+QLabel#cardPriority_normal {
+    color: #A9AFD6;
+    font-size: 12px;
+}
+QLabel#cardPriority_low {
+    color: #7D84B8;
+    font-size: 12px;
+}
 QToolButton#cardMenu, QToolButton#panelClose {
     border: none;
     background: transparent;

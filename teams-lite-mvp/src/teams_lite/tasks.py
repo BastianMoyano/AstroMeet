@@ -25,6 +25,8 @@ TASKS_FILE = "tasks.json"
 # The Kanban columns of Tareas, in order. A task's own column (`state` in tasks.json) only holds while it is
 # not done: checking it moves it to Hechas, and unchecking brings it back to the column it was in.
 BOARD_STATES = ("pending", "progress", "blocked", "done")
+# Most urgent first: each column lists Alta, then Media (the default, never written down), then Baja.
+PRIORITIES = ("high", "normal", "low")
 DEFAULT_BUSINESS_DAYS = 5
 _MONTHS = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
            "noviembre", "diciembre")
@@ -60,6 +62,8 @@ class MeetingTask:
     meeting_day: date | None = None  # the local day its meeting started
     state: str = "pending"  # its board column while not done: pending, progress or blocked
     solution: str = ""  # how it was solved, written by hand
+    priority: str = "normal"  # one of PRIORITIES
+    description: str = ""  # more detail than the one-line task, written by hand
     done_on: date | None = None  # the day it was finished (its meeting's day when that was not kept); None if not done
 
     @property
@@ -189,6 +193,8 @@ class _Status:
     owner: dict[str, str] = field(default_factory=dict)  # a new owner; missing means the minutes' one
     solution: dict[str, str] = field(default_factory=dict)
     done_on: dict[str, str] = field(default_factory=dict)  # ISO day it was checked
+    priority: dict[str, str] = field(default_factory=dict)  # Alta or Baja; missing means Media
+    description: dict[str, str] = field(default_factory=dict)
 
 
 def _texts(raw) -> dict[str, str]:
@@ -211,8 +217,9 @@ def _load_status(meeting_dir: str | Path) -> _Status:
         return {key for key in raw if isinstance(key, str)} if isinstance(raw, list) else set()
 
     states = {key: state for key, state in _texts(data.get("state")).items() if state in ("progress", "blocked")}
+    priorities = {key: value for key, value in _texts(data.get("priority")).items() if value in ("high", "low")}
     return _Status(keys("done"), keys("reopened"), states, _texts(data.get("owner")), _texts(data.get("solution")),
-                   _texts(data.get("done_on")))
+                   _texts(data.get("done_on")), priorities, _texts(data.get("description")))
 
 
 def _save(meeting_dir: str | Path, status: _Status) -> None:
@@ -220,7 +227,7 @@ def _save(meeting_dir: str | Path, status: _Status) -> None:
     data: dict[str, object] = {"done": sorted(status.done)}
     if status.reopened:
         data["reopened"] = sorted(status.reopened)
-    for name in ("state", "owner", "solution", "done_on"):
+    for name in ("state", "owner", "solution", "done_on", "priority", "description"):
         values = getattr(status, name)
         if values:
             data[name] = dict(sorted(values.items()))
@@ -303,6 +310,18 @@ def set_solution(meeting_dir: str | Path, key: str, solution: str) -> None:
     _set_text(meeting_dir, "solution", key, solution)
 
 
+def set_description(meeting_dir: str | Path, key: str, description: str) -> None:
+    """Keep more detail about one task; a blank one removes it."""
+    _set_text(meeting_dir, "description", key, description)
+
+
+def set_priority(meeting_dir: str | Path, key: str, priority: str) -> None:
+    """Set one task's priority (PRIORITIES); Media is the default, so it removes the saved one."""
+    if priority not in PRIORITIES:
+        raise ValueError(f"Unknown priority: {priority}")
+    _set_text(meeting_dir, "priority", key, "" if priority == "normal" else priority)
+
+
 _DONE_WORDS = {"realizado", "realizada", "hecho", "hecha", "completado", "completada", "terminado", "terminada"}
 
 
@@ -344,6 +363,8 @@ def _meeting_tasks(store: Storage, meeting: dict, lookup: dict[str, str] | None 
                                  task.due, key, done, *due_date(task.due, day), completed_in_meeting=completed,
                                  owner_said=task.owner, meeting_day=day, state=status.state.get(key, "pending"),
                                  solution=status.solution.get(key, ""),
+                                 priority=status.priority.get(key, "normal"),
+                                 description=status.description.get(key, ""),
                                  done_on=_finished_on(status.done_on.get(key), day) if done else None))
     return tasks
 

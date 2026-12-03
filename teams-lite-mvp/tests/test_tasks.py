@@ -15,7 +15,9 @@ from teams_lite.tasks import (
     overdue_tasks,
     parse_tasks,
     set_done,
+    set_description,
     set_owner,
+    set_priority,
     set_solution,
     set_state,
     task_key,
@@ -265,6 +267,33 @@ class TaskStatusTests(unittest.TestCase):
         saved = json.loads((folder / TASKS_FILE).read_text(encoding='utf-8'))
         self.assertNotIn('owner', saved)
         self.assertNotIn('solution', saved)
+
+    def test_a_task_has_a_priority_and_a_description(self):
+        meeting = self._meeting('Daily', '## Tareas\n| Tarea | Responsable | Fecha |\n|---|---|---|\n'
+                                '| Migrar el CRM | Luis | viernes |\n')
+        folder = self.store.root / meeting
+        key = task_key('Migrar el CRM', 'Luis')
+        self.assertEqual(('normal', ''), (list_tasks(self.store)[0].priority, list_tasks(self.store)[0].description))
+
+        set_priority(folder, key, 'high')
+        set_description(folder, key, '  Exportar primero los contactos.\n')
+        set_state(folder, key, 'blocked')  # moving it keeps both
+        [task] = list_tasks(self.store)
+        self.assertEqual(('high', 'Exportar primero los contactos.'), (task.priority, task.description))
+        saved = json.loads((folder / TASKS_FILE).read_text(encoding='utf-8'))
+        self.assertEqual(({key: 'high'}, {key: 'Exportar primero los contactos.'}),
+                         (saved['priority'], saved['description']))
+
+        set_priority(folder, key, 'normal')  # the default is not written down
+        set_description(folder, key, ' ')
+        saved = json.loads((folder / TASKS_FILE).read_text(encoding='utf-8'))
+        self.assertNotIn('priority', saved)
+        self.assertNotIn('description', saved)
+        with self.assertRaises(ValueError):
+            set_priority(folder, key, 'urgent')
+
+        (folder / TASKS_FILE).write_text(json.dumps({'done': [], 'priority': {key: 'urgent'}}), encoding='utf-8')
+        self.assertEqual('normal', list_tasks(self.store)[0].priority)  # damaged: the default
 
     def test_a_done_task_remembers_the_day_it_was_finished(self):
         meeting = self._meeting('Daily', '## Tareas\n| Tarea | Responsable | Fecha |\n|---|---|---|\n'

@@ -34,14 +34,15 @@ from .people import load_people, person_key
 from .people_ui import PeopleDialog
 from .room import EmptyState, SectionHeader
 from .storage import ANY, Storage
-from .tasks import (BOARD_STATES, DEFAULT_BUSINESS_DAYS, MeetingTask, list_tasks, set_done, set_owner, set_solution,
-                    set_state)
+from .tasks import (BOARD_STATES, DEFAULT_BUSINESS_DAYS, PRIORITIES, MeetingTask, list_tasks, set_description, set_done,
+                    set_owner, set_priority, set_solution, set_state)
 
 _ALL = "__all__"
 _NONE = "__none__"
 TASK_MIME = "application/x-astromeet-task"  # "<meeting id>\x1f<task key>", dragged between columns
 COLUMN_TITLES = {"pending": "Pendientes", "progress": "En progreso", "blocked": "Bloqueadas", "done": "Hechas"}
 STATE_NAMES = {"pending": "Pendiente", "progress": "En progreso", "blocked": "Bloqueada", "done": "Hecha"}
+PRIORITY_NAMES = {"high": "Alta", "normal": "Media", "low": "Baja"}
 COLUMN_ICONS = {"pending": ("list", "#B9A4FF"), "progress": ("play", "#7DB7FF"), "blocked": ("alert", "#F87171"),
                 "done": ("check", "#63D69A")}
 OVERDUE_COLOR = "#F87171"  # the app's danger color
@@ -200,6 +201,8 @@ class TaskCard(_ClickableCard):
         top.addWidget(self.menu_button, 0, Qt.AlignmentFlag.AlignTop)
         layout.addLayout(top)
         self.owner_label = _meta_row(layout, "user", task.owner or "Sin responsable")
+        self.priority_label = _meta_row(layout, "flag", f"Prioridad {PRIORITY_NAMES[task.priority].lower()}")
+        self.priority_label.setObjectName(f"cardPriority_{task.priority}")
         self.due_label = _meta_row(layout, "calendar", due_label(task, today))
         self.due_label.setToolTip(due_tooltip(task))
         if task.is_overdue(today):
@@ -369,7 +372,8 @@ class DetailPanel(QFrame):
 
     open_requested = Signal(str)  # meeting id
     move_requested = Signal(str)  # board state of the task shown
-    save_requested = Signal(str, str)  # the task's owner and solution, as edited
+    priority_requested = Signal(str)  # priority of the task shown
+    save_requested = Signal(str, str, str)  # the task's owner, description and solution, as edited
     closed = Signal()
 
     def __init__(self, parent: QWidget | None = None):
@@ -378,7 +382,7 @@ class DetailPanel(QFrame):
         self.setFixedWidth(340)
         self._meeting_id = ""
         self._task_id: tuple[str, str] | None = None  # (meeting id, key) of the task shown
-        self._saved = ("", "")  # its owner and solution as saved, to tell edits apart
+        self._saved = ("", "", "")  # its owner, description and solution as saved, to tell edits apart
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 16, 18, 18)
         layout.setSpacing(12)
@@ -411,19 +415,28 @@ class DetailPanel(QFrame):
         for state in BOARD_STATES:
             self.state_combo.addItem(COLUMN_TITLES[state], state)
         self.state_combo.setAccessibleName("Columna")
+        self.priority_row, self.priority_combo = self._field(fields, "Prioridad", QComboBox(), icon="flag")
+        for priority in PRIORITIES:
+            self.priority_combo.addItem(PRIORITY_NAMES[priority], priority)
+        self.priority_combo.setAccessibleName("Prioridad")
         self.owner_row, self.owner_combo = self._field(fields, "Responsable", QComboBox(), icon="user")
         self.owner_combo.setEditable(True)  # someone from the list, or a new name
         self.owner_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         self.owner_combo.setAccessibleName("Responsable")
         self.owner_combo.lineEdit().setPlaceholderText("El de la minuta")
         self.due_row, self.due_value = self._field(fields, "Fecha estimada", icon="calendar")
+        self.description_row, self.description_input = self._field(fields, "Descripción", QPlainTextEdit(), icon="list")
+        self.description_input.setObjectName("solutionInput")
+        self.description_input.setAccessibleName("Descripción")
+        self.description_input.setPlaceholderText("Más detalle de la tarea…")
+        self.description_input.setFixedHeight(80)
         self.solution_row, self.solution_input = self._field(fields, "Solución", QPlainTextEdit(), icon="check")
         self.solution_input.setObjectName("solutionInput")
         self.solution_input.setAccessibleName("Solución")
         self.solution_input.setPlaceholderText("Cómo se resolvió…")
         self.solution_input.setFixedHeight(96)
         self.save_button = QPushButton("Guardar")
-        self.save_button.setToolTip("Guarda el responsable y la solución de esta tarea")
+        self.save_button.setToolTip("Guarda el responsable, la descripción y la solución de esta tarea")
         self.solution_row.layout().addWidget(self.save_button, 0, Qt.AlignmentFlag.AlignRight)
         self.meeting_row, self.meeting_value = self._field(fields, "Reunión", icon="video")
         self.place_row, self.place_value = self._field(fields, "Lugar", icon="folder")
@@ -445,13 +458,17 @@ class DetailPanel(QFrame):
         self.close_button.clicked.connect(self.closed.emit)
         self.open_button.clicked.connect(lambda: self.open_requested.emit(self._meeting_id))
         self.state_combo.activated.connect(lambda _index: self.move_requested.emit(self.state_combo.currentData()))
+        self.priority_combo.activated.connect(
+            lambda _index: self.priority_requested.emit(self.priority_combo.currentData()))
         self.owner_combo.editTextChanged.connect(lambda _text: self._update_save())
+        self.description_input.textChanged.connect(self._update_save)
         self.solution_input.textChanged.connect(self._update_save)
         self.save_button.clicked.connect(lambda: self.save_requested.emit(*self._edited()))
         self.hide()
 
-    def _edited(self) -> tuple[str, str]:
-        return " ".join(self.owner_combo.currentText().split()), self.solution_input.toPlainText().strip()
+    def _edited(self) -> tuple[str, str, str]:
+        return (" ".join(self.owner_combo.currentText().split()), self.description_input.toPlainText().strip(),
+                self.solution_input.toPlainText().strip())
 
     def has_changes(self) -> bool:
         return self._task_id is not None and self._edited() != self._saved
@@ -486,15 +503,17 @@ class DetailPanel(QFrame):
         return row, value
 
     def _show_rows(self, *, task: bool) -> None:
-        for row in (self.state_row, self.owner_row, self.due_row, self.solution_row):
+        for row in (self.state_row, self.priority_row, self.owner_row, self.due_row, self.description_row,
+                    self.solution_row):
             row.setVisible(task)
         self.others_row.setVisible(not task)
 
     def show_task(self, task: MeetingTask, today: date, place: str, owners: list[str]) -> None:
         """Show a task; unsaved edits of the same task stay while the board around it changes."""
         keep = (task.meeting_id, task.key) == self._task_id and self.has_changes()
-        owner, solution = self._edited() if keep else (task.owner, task.solution)
-        self._task_id, self._saved = (task.meeting_id, task.key), (task.owner, task.solution)
+        saved = (task.owner, task.description, task.solution)
+        owner, description, solution = self._edited() if keep else saved
+        self._task_id, self._saved = (task.meeting_id, task.key), saved
         self.owner_combo.blockSignals(True)
         self.owner_combo.clear()
         self.owner_combo.addItems(owners)
@@ -502,8 +521,10 @@ class DetailPanel(QFrame):
         self.owner_combo.blockSignals(False)
         self.owner_combo.setToolTip(f"En la minuta: {task.owner_said or 'sin responsable'}. "
                                     "Déjalo en blanco para volver a ese.")
-        if self.solution_input.toPlainText() != solution:
-            self.solution_input.setPlainText(solution)
+        for field_input, text in ((self.description_input, description), (self.solution_input, solution)):
+            if field_input.toPlainText() != text:
+                field_input.setPlainText(text)
+        self.priority_combo.setCurrentIndex(self.priority_combo.findData(task.priority))
         self._update_save()
         self._meeting_id = task.meeting_id
         self.heading.setText("Detalle de tarea")
@@ -605,6 +626,7 @@ class TasksPage(QWidget):
         self.detail.open_requested.connect(self.open_meeting.emit)
         self.detail.move_requested.connect(self._move_selected)
         self.detail.save_requested.connect(self._save_selected)
+        self.detail.priority_requested.connect(self._prioritize_selected)
         self.reload_filters()
 
     def _build_toolbar(self) -> QFrame:
@@ -739,7 +761,8 @@ class TasksPage(QWidget):
     def _show_board(self, today: date) -> None:
         for state, column in self.columns.items():
             cards = []
-            tasks = [task for task in self._tasks if task.column == state]
+            tasks = sorted((task for task in self._tasks if task.column == state),
+                           key=lambda task: PRIORITIES.index(task.priority))  # stable: same order within a level
             since = column.since(today)
             shown = [task for task in tasks if since is None or task.done_on is None or task.done_on >= since]
             for task in shown:
@@ -837,14 +860,22 @@ class TasksPage(QWidget):
         set_done(self.store.root / task.meeting_id, task.key, done, on=self.today())
         self.refresh()
 
-    def _save_selected(self, owner: str, solution: str) -> None:
-        """Keep the selected task's new owner and solution (tasks.json); its minutes' owner needs no copy."""
+    def _prioritize_selected(self, priority: str) -> None:
+        task = self._selected_task()
+        if task is not None and priority != task.priority:
+            set_priority(self.store.root / task.meeting_id, task.key, priority)
+            self.refresh()
+
+    def _save_selected(self, owner: str, description: str, solution: str) -> None:
+        """Keep the selected task's new owner, description and solution (tasks.json); its minutes' owner needs no copy."""
         task = self._selected_task()
         if task is None:
             return
         folder = self.store.root / task.meeting_id
         if owner_key(owner) != owner_key(task.owner):
             set_owner(folder, task.key, "" if owner_key(owner) == owner_key(task.owner_said) else owner)
+        if description != task.description:
+            set_description(folder, task.key, description)
         if solution != task.solution:
             set_solution(folder, task.key, solution)
         self.detail.drop_edits()
