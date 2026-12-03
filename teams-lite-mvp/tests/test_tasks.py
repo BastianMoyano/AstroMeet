@@ -15,6 +15,7 @@ from teams_lite.tasks import (
     overdue_tasks,
     parse_tasks,
     set_done,
+    set_state,
     task_key,
 )
 
@@ -194,6 +195,49 @@ class TaskStatusTests(unittest.TestCase):
         self.assertEqual('La última Daily Zenith no dejó tareas pendientes. Últimas decisiones: Migrar en enero.',
                          meeting_recap(self.store, 'Daily Zenith', today))
 
+
+    def test_a_task_keeps_its_board_column(self):
+        meeting = self._meeting('Daily', '## Tareas\n| Tarea | Responsable | Fecha |\n|---|---|---|\n'
+                                '| Migrar el CRM | Luis | viernes |\n| Enviar la propuesta | Ana | viernes |\n'
+                                '| Enviar el acta | Bea | Realizado |\n')
+        folder = self.store.root / meeting
+        migrate, send, minutes = (task_key('Migrar el CRM', 'Luis'), task_key('Enviar la propuesta', 'Ana'),
+                                  task_key('Enviar el acta', 'Bea'))
+
+        def columns():
+            return {task.text: task.column for task in list_tasks(self.store)}
+
+        self.assertEqual({'Migrar el CRM': 'pending', 'Enviar la propuesta': 'pending', 'Enviar el acta': 'done'},
+                         columns())
+        set_state(folder, migrate, 'progress')
+        set_state(folder, send, 'blocked')
+        self.assertEqual({'Migrar el CRM': 'progress', 'Enviar la propuesta': 'blocked', 'Enviar el acta': 'done'},
+                         columns())
+        self.assertEqual({'state': {migrate: 'progress', send: 'blocked'}, 'reopened': sorted([migrate, send]),
+                          'done': []},
+                         json.loads((folder / TASKS_FILE).read_text(encoding='utf-8')))
+
+        set_state(folder, send, 'done')  # finished: Hechas, and unchecking brings it back to Bloqueadas
+        self.assertTrue(next(task for task in list_tasks(self.store) if task.key == send).done)
+        set_done(folder, send, False)
+        self.assertEqual('blocked', columns()['Enviar la propuesta'])
+
+        set_state(folder, minutes, 'progress')  # the minutes said "Realizado", but it is not finished
+        set_state(folder, migrate, 'pending')
+        self.assertEqual({'Migrar el CRM': 'pending', 'Enviar la propuesta': 'blocked', 'Enviar el acta': 'progress'},
+                         columns())
+        self.assertNotIn(migrate, json.loads((folder / TASKS_FILE).read_text(encoding='utf-8'))['state'])
+        with self.assertRaises(ValueError):
+            set_state(folder, migrate, 'archived')
+
+    def test_a_damaged_board_column_means_pending(self):
+        meeting = self._meeting('Daily', '## Tareas\n| Tarea | Responsable | Fecha |\n|---|---|---|\n'
+                                '| Migrar el CRM | Luis | viernes |\n')
+        key = task_key('Migrar el CRM', 'Luis')
+        for state in ({key: 'archived'}, [key], {key: 3}):
+            (self.store.root / meeting / TASKS_FILE).write_text(json.dumps({'done': [], 'state': state}),
+                                                                 encoding='utf-8')
+            self.assertEqual('pending', list_tasks(self.store)[0].column)
 
 class DueDateTests(unittest.TestCase):
     MEETING = date(2026, 12, 1)  # a Tuesday
