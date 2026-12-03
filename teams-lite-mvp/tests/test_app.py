@@ -65,7 +65,7 @@ class AppTests(unittest.TestCase):
                 self.assertIn('abrir AstroMeet', window.mascot.sprite.toolTip())
                 self.assertEqual(
                     [window.side_nav.item(index).text() for index in range(window.side_nav.count())],
-                    ['Grabar', 'Biblioteca', 'Tareas', 'Organización', 'Respaldos', 'Mascota'],
+                    ['Grabar', 'Biblioteca', 'Tareas', 'Configuración'],
                 )
                 self.assertTrue(all(not window.side_nav.item(index).icon().isNull()
                                     for index in range(window.side_nav.count())))
@@ -714,7 +714,7 @@ class MascotUiTests(unittest.TestCase):
 
                 self.assertFalse(page.preview.frame_timer.isActive())  # the section is not on screen yet
                 window.show()
-                window.side_nav.setCurrentRow(5)
+                window.show_settings('Mascota')
                 self.assertTrue(page.preview.frame_timer.isActive())
                 page.motion_checkbox.setChecked(False)
                 self.assertFalse(page.preview.frame_timer.isActive())  # a still image, like Astro itself
@@ -736,8 +736,9 @@ class MascotUiTests(unittest.TestCase):
             window = self._window(d)
             try:
                 page = window.mascot_page
-                window.side_nav.setCurrentRow(5)
-                self.assertIs(window.pages.currentWidget(), page)
+                window.show_settings('Mascota')
+                self.assertIs(window.pages.currentWidget(), window.settings_page)
+                self.assertIs(window.settings_stack.currentWidget(), page)
                 self.assertEqual(page.title_input.text(), 'Reunión rápida')
 
                 page.title_input.setText('Daily ventas')
@@ -2363,14 +2364,14 @@ class LibraryUiTests(unittest.TestCase):
             window.timer.stop()
             try:
                 labels = [window.side_nav.item(row).text() for row in range(window.side_nav.count())]
-                self.assertEqual(labels, ['Grabar', 'Biblioteca', 'Tareas', 'Organización', 'Respaldos', 'Mascota'])
+                self.assertEqual(labels, ['Grabar', 'Biblioteca', 'Tareas', 'Configuración'])
                 self.assertIs(window.pages.currentWidget(), window.recording_page)
                 self.assertTrue(window.recording_page.isAncestorOf(window.start_button))
 
                 window.side_nav.setCurrentRow(1)
                 self.assertIs(window.pages.currentWidget(), window.preview_page)
-                window.side_nav.setCurrentRow(3)
-                self.assertIs(window.pages.currentWidget(), window.admin_page)
+                window.show_settings('Organización')
+                self.assertIs(window.settings_stack.currentWidget(), window.admin_page)
                 window.side_nav.setCurrentRow(2)
                 self.assertIs(window.pages.currentWidget(), window.tasks_page)
                 window.side_nav.setCurrentRow(0)
@@ -2698,6 +2699,35 @@ class RoomRedesignTests(unittest.TestCase):
         window._show_error = mock.Mock(side_effect=AssertionError('no dialog expected'))
         return window
 
+    def test_configuracion_gathers_organizacion_respaldos_and_mascota(self):
+        with tempfile.TemporaryDirectory() as d:
+            window = self._window(d)
+            try:
+                window.side_nav.setCurrentRow(3)
+                self.assertEqual('Configuración', window.side_nav.item(3).text())
+                self.assertFalse(window.side_nav.item(3).icon().isNull())
+                self.assertIs(window.pages.currentWidget(), window.settings_page)
+                self.assertEqual(['Organización', 'Respaldos', 'Mascota'], list(window.settings_tabs))
+                self.assertEqual(['Organización', 'Respaldos', 'Mascota'],
+                                 [button.text() for button in window.settings_tabs.values()])
+                self.assertTrue(window.settings_tabs['Organización'].isChecked())  # opens on the first one
+                self.assertIs(window.settings_stack.currentWidget(), window.admin_page)
+                for name, page in (('Respaldos', window.backups_page), ('Mascota', window.mascot_page),
+                                   ('Organización', window.admin_page)):
+                    window.settings_tabs[name].click()
+                    self.assertIs(window.settings_stack.currentWidget(), page, name)
+                    self.assertTrue(window.settings_tabs[name].isChecked())
+                window.settings_tabs['Mascota'].click()
+                window.side_nav.setCurrentRow(0)
+                window.side_nav.setCurrentRow(3)
+                self.assertIs(window.settings_stack.currentWidget(), window.mascot_page)  # where it was left
+                window.side_nav.setCurrentRow(0)
+                window.show_settings('Respaldos')  # what other sections use to open one of its tabs
+                self.assertEqual(3, window.side_nav.currentRow())
+                self.assertIs(window.settings_stack.currentWidget(), window.backups_page)
+            finally:
+                window.close()
+
     def test_every_section_opens_with_its_room_header(self):
         expected = {
             'Grabar': ('La sala de comando de Astro', 'Captura, transcribe y convierte tus reuniones en conocimiento.'),
@@ -2715,11 +2745,21 @@ class RoomRedesignTests(unittest.TestCase):
             window = self._window(d)
             try:
                 self.assertEqual(sorted(window.section_headers), sorted(expected))
+                shown = []
                 for row in range(window.side_nav.count()):
-                    name = window.side_nav.item(row).text()
                     window.side_nav.setCurrentRow(row)
+                    names = [window.side_nav.item(row).text()]
+                    if names == ['Configuración']:
+                        names = list(window.settings_tabs)
+                    for name in names:
+                        if name in window.settings_tabs:
+                            window.settings_tabs[name].click()
+                        header = window.section_headers[name]  # on screen: the current page, its tab shown
+                        shown.append((name, window.pages.currentWidget().isAncestorOf(header)
+                                      and header.isVisibleTo(window)))
+                self.assertEqual([(name, True) for name in expected], shown)
+                for name in expected:
                     header = window.section_headers[name]
-                    self.assertTrue(window.pages.currentWidget().isAncestorOf(header), name)
                     subtitle, description = expected[name]
                     self.assertEqual(header.title.text(), name)
                     self.assertEqual(header.subtitle.text(), f'✦ {subtitle}')
@@ -3459,7 +3499,7 @@ class HoursCardUiTests(_DataDirUiCase):
         try:
             window.resize(1280, 680)
             window.show()
-            window.side_nav.setCurrentRow(3)
+            window.show_settings('Organización')
             QApplication.processEvents()
             admin = window.admin_page
             for card in (admin.organization_list.parentWidget(), admin.project_list.parentWidget()):
@@ -3830,7 +3870,7 @@ class TasksSectionUiTests(_DataDirUiCase):
         window = self._tasks_window(date(2026, 12, 1))
         try:
             page = window.tasks_page
-            self.assertEqual(['Grabar', 'Biblioteca', 'Tareas', 'Organización', 'Respaldos', 'Mascota'],
+            self.assertEqual(['Grabar', 'Biblioteca', 'Tareas', 'Configuración'],
                              [window.side_nav.item(row).text() for row in range(window.side_nav.count())])
             window.side_nav.setCurrentRow(2)
             self.assertIs(window.pages.currentWidget(), page)
