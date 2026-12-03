@@ -222,6 +222,9 @@ QFrame#kanbanColumn {
     border: 1px solid #3D4385;
     border-radius: 14px;
 }
+QFrame#kanbanColumn[today="true"] {
+    border: 1px solid #8BF5E8;
+}
 QFrame#kanbanColumn[dropTarget="true"] {
     border: 1px solid #3EE6CF;
     background: rgba(6, 59, 66, 200);
