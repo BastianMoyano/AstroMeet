@@ -4,7 +4,7 @@ Selecting a task or a decision opens its detail in a side panel, without leaving
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 from PySide6.QtCore import QMimeData, QPoint, Qt, Signal
@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMenu,
+    QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QStackedWidget,
@@ -29,11 +30,12 @@ from PySide6.QtWidgets import (
 
 from .decisions import MeetingDecision, list_decisions, section_csv
 from .library_ui import NO_PROJECT_LABEL, VAULT_LABEL
-from .people import person_key
+from .people import load_people, person_key
 from .people_ui import PeopleDialog
 from .room import EmptyState, SectionHeader
 from .storage import ANY, Storage
-from .tasks import BOARD_STATES, DEFAULT_BUSINESS_DAYS, MeetingTask, list_tasks, set_done, set_state
+from .tasks import (BOARD_STATES, DEFAULT_BUSINESS_DAYS, MeetingTask, list_tasks, set_done, set_owner, set_solution,
+                    set_state)
 
 _ALL = "__all__"
 _NONE = "__none__"
@@ -45,6 +47,8 @@ COLUMN_ICONS = {"pending": ("list", "#B9A4FF"), "progress": ("play", "#7DB7FF"),
 OVERDUE_COLOR = "#F87171"  # the app's danger color
 COLUMN_MIN_WIDTH = 220  # narrower windows scroll the board sideways instead of squeezing the cards
 _WEEKDAYS = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
+# What Hechas shows, by the day each task was finished; the first one is the default. 0 means all of them.
+DONE_RANGES = (("Últimos 7 días", 7), ("Últimos 30 días", 30), ("Todas", 0))
 
 
 def _filter_value(data):
@@ -225,9 +229,13 @@ class TaskCard(_ClickableCard):
 
 
 class KanbanColumn(QFrame):
-    """A board column: its title and count, then its cards, scrolling on their own; cards are dropped here."""
+    """A board column: its title and count, then its cards, scrolling on their own; cards are dropped here.
+
+    Hechas also picks how far back it shows finished tasks, so years of them do not pile up.
+    """
 
     task_dropped = Signal(str, str)  # meeting id, task key
+    range_changed = Signal()
 
     def __init__(self, state: str, parent: QWidget | None = None):
         super().__init__(parent)
@@ -251,6 +259,15 @@ class KanbanColumn(QFrame):
         self.count_label.setObjectName("countBadge")
         header.addWidget(self.count_label)
         layout.addLayout(header)
+        self.range_combo: QComboBox | None = None
+        if state == "done":
+            self.range_combo = QComboBox()
+            self.range_combo.setAccessibleName("Hechas a mostrar")
+            self.range_combo.setToolTip("Qué tareas hechas mostrar, según el día en que se terminaron")
+            for text, days in DONE_RANGES:
+                self.range_combo.addItem(text, days)
+            self.range_combo.currentIndexChanged.connect(lambda _index: self.range_changed.emit())
+            layout.addWidget(self.range_combo)
         scroll = QScrollArea()
         scroll.setObjectName("pageScroll")
         scroll.setWidgetResizable(True)
@@ -269,9 +286,21 @@ class KanbanColumn(QFrame):
         self._cards_layout.addStretch(1)
         scroll.setWidget(body)
         layout.addWidget(scroll, 1)
+        self.hidden_label = QLabel()
+        self.hidden_label.setObjectName("columnHidden")
+        self.hidden_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.hidden_label.setToolTip("Elige «Todas» arriba para verlas")
+        self.hidden_label.hide()
+        layout.addWidget(self.hidden_label)
         self.cards: list[TaskCard] = []
 
-    def set_cards(self, cards: list[TaskCard]) -> None:
+    def since(self, today: date) -> date | None:
+        """The first finishing day Hechas shows; None shows them all (and in any other column)."""
+        days = self.range_combo.currentData() if self.range_combo is not None else 0
+        return today - timedelta(days=days) if days else None
+
+    def set_cards(self, cards: list[TaskCard], hidden: int = 0) -> None:
+        """Show these cards; `hidden` more are left out by the column's range."""
         for card in self.cards:
             self._cards_layout.removeWidget(card)
             card.hide()
@@ -281,6 +310,8 @@ class KanbanColumn(QFrame):
             self._cards_layout.insertWidget(index, card)
         self.empty_label.setVisible(not self.cards)
         self.count_label.setText(str(len(self.cards)))
+        self.hidden_label.setText(_count(hidden, "más antigua oculta", "más antiguas ocultas"))
+        self.hidden_label.setVisible(hidden > 0)
 
     def _highlight(self, on: bool) -> None:
         self.setProperty("dropTarget", on)
@@ -338,6 +369,7 @@ class DetailPanel(QFrame):
 
     open_requested = Signal(str)  # meeting id
     move_requested = Signal(str)  # board state of the task shown
+    save_requested = Signal(str, str)  # the task's owner and solution, as edited
     closed = Signal()
 
     def __init__(self, parent: QWidget | None = None):
@@ -345,6 +377,8 @@ class DetailPanel(QFrame):
         self.setObjectName("detailPanel")
         self.setFixedWidth(340)
         self._meeting_id = ""
+        self._task_id: tuple[str, str] | None = None  # (meeting id, key) of the task shown
+        self._saved = ("", "")  # its owner and solution as saved, to tell edits apart
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 16, 18, 18)
         layout.setSpacing(12)
@@ -377,8 +411,20 @@ class DetailPanel(QFrame):
         for state in BOARD_STATES:
             self.state_combo.addItem(COLUMN_TITLES[state], state)
         self.state_combo.setAccessibleName("Columna")
-        self.owner_row, self.owner_value = self._field(fields, "Responsable", icon="user")
+        self.owner_row, self.owner_combo = self._field(fields, "Responsable", QComboBox(), icon="user")
+        self.owner_combo.setEditable(True)  # someone from the list, or a new name
+        self.owner_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.owner_combo.setAccessibleName("Responsable")
+        self.owner_combo.lineEdit().setPlaceholderText("El de la minuta")
         self.due_row, self.due_value = self._field(fields, "Fecha estimada", icon="calendar")
+        self.solution_row, self.solution_input = self._field(fields, "Solución", QPlainTextEdit(), icon="check")
+        self.solution_input.setObjectName("solutionInput")
+        self.solution_input.setAccessibleName("Solución")
+        self.solution_input.setPlaceholderText("Cómo se resolvió…")
+        self.solution_input.setFixedHeight(96)
+        self.save_button = QPushButton("Guardar")
+        self.save_button.setToolTip("Guarda el responsable y la solución de esta tarea")
+        self.solution_row.layout().addWidget(self.save_button, 0, Qt.AlignmentFlag.AlignRight)
         self.meeting_row, self.meeting_value = self._field(fields, "Reunión", icon="video")
         self.place_row, self.place_value = self._field(fields, "Lugar", icon="folder")
         self.others_row, self.others_value = self._field(fields, "Otras decisiones de esa reunión", icon="list")
@@ -399,7 +445,23 @@ class DetailPanel(QFrame):
         self.close_button.clicked.connect(self.closed.emit)
         self.open_button.clicked.connect(lambda: self.open_requested.emit(self._meeting_id))
         self.state_combo.activated.connect(lambda _index: self.move_requested.emit(self.state_combo.currentData()))
+        self.owner_combo.editTextChanged.connect(lambda _text: self._update_save())
+        self.solution_input.textChanged.connect(self._update_save)
+        self.save_button.clicked.connect(lambda: self.save_requested.emit(*self._edited()))
         self.hide()
+
+    def _edited(self) -> tuple[str, str]:
+        return " ".join(self.owner_combo.currentText().split()), self.solution_input.toPlainText().strip()
+
+    def has_changes(self) -> bool:
+        return self._task_id is not None and self._edited() != self._saved
+
+    def _update_save(self) -> None:
+        self.save_button.setEnabled(self.has_changes())
+
+    def drop_edits(self) -> None:
+        """Forget the edits: the next task shown fills the fields from what is saved."""
+        self._task_id = None
 
     @staticmethod
     def _field(layout: QVBoxLayout, caption: str, value: QWidget | None = None, icon: str | None = None):
@@ -424,11 +486,25 @@ class DetailPanel(QFrame):
         return row, value
 
     def _show_rows(self, *, task: bool) -> None:
-        for row in (self.state_row, self.owner_row, self.due_row):
+        for row in (self.state_row, self.owner_row, self.due_row, self.solution_row):
             row.setVisible(task)
         self.others_row.setVisible(not task)
 
-    def show_task(self, task: MeetingTask, today: date, place: str) -> None:
+    def show_task(self, task: MeetingTask, today: date, place: str, owners: list[str]) -> None:
+        """Show a task; unsaved edits of the same task stay while the board around it changes."""
+        keep = (task.meeting_id, task.key) == self._task_id and self.has_changes()
+        owner, solution = self._edited() if keep else (task.owner, task.solution)
+        self._task_id, self._saved = (task.meeting_id, task.key), (task.owner, task.solution)
+        self.owner_combo.blockSignals(True)
+        self.owner_combo.clear()
+        self.owner_combo.addItems(owners)
+        self.owner_combo.setEditText(owner)
+        self.owner_combo.blockSignals(False)
+        self.owner_combo.setToolTip(f"En la minuta: {task.owner_said or 'sin responsable'}. "
+                                    "Déjalo en blanco para volver a ese.")
+        if self.solution_input.toPlainText() != solution:
+            self.solution_input.setPlainText(solution)
+        self._update_save()
         self._meeting_id = task.meeting_id
         self.heading.setText("Detalle de tarea")
         self.heading_icon.setPixmap(_icon("list", "#B9A4FF", 18))
@@ -437,7 +513,6 @@ class DetailPanel(QFrame):
         self.state_pill.setProperty("state", task.column)
         _restyle(self.state_pill)
         self.state_combo.setCurrentIndex(self.state_combo.findData(task.column))
-        self.owner_value.setText(task.owner or "Sin responsable")
         self.due_value.setText(due_label(task, today))
         self.due_value.setToolTip(due_tooltip(task))
         day = f" · {_short_day(task.meeting_day, today)}" if task.meeting_day else ""
@@ -447,6 +522,7 @@ class DetailPanel(QFrame):
         self.show()
 
     def show_decision(self, decision: MeetingDecision, today: date, place: str, others: list[str]) -> None:
+        self._task_id = None
         self._meeting_id = decision.meeting_id
         self.heading.setText("Detalle de decisión")
         self.heading_icon.setPixmap(_icon("flag", "#B9A4FF", 18))
@@ -490,6 +566,7 @@ class TasksPage(QWidget):
         for column in self.columns.values():
             board_layout.addWidget(column, 1)
             column.task_dropped.connect(lambda meeting_id, key, state=column.state: self._dropped(meeting_id, key, state))
+            column.range_changed.connect(self.refresh)
         self.board = self._scroll(board, sideways=True)
         self.empty_state = EmptyState("empty_projects.png", art_height=90)
         self._decisions_body = QWidget()
@@ -511,6 +588,7 @@ class TasksPage(QWidget):
         self._decisions: list[MeetingDecision] = []
         self.decision_cards: list[DecisionCard] = []
         self._place: dict[str, str] = {}
+        self._owner_names: list[str] = []  # everyone a task can be given to: the owners and the people
         self._selection: tuple[str, str, str] | None = None  # ("task", meeting, key) or ("decision", meeting, text)
         # Replaced in tests: the save dialog is modal. Receives the suggested file name.
         self.choose_export_path = lambda suggested: QFileDialog.getSaveFileName(
@@ -526,6 +604,7 @@ class TasksPage(QWidget):
         self.detail.closed.connect(self.close_detail)
         self.detail.open_requested.connect(self.open_meeting.emit)
         self.detail.move_requested.connect(self._move_selected)
+        self.detail.save_requested.connect(self._save_selected)
         self.reload_filters()
 
     def _build_toolbar(self) -> QFrame:
@@ -660,14 +739,17 @@ class TasksPage(QWidget):
     def _show_board(self, today: date) -> None:
         for state, column in self.columns.items():
             cards = []
-            for task in (task for task in self._tasks if task.column == state):
+            tasks = [task for task in self._tasks if task.column == state]
+            since = column.since(today)
+            shown = [task for task in tasks if since is None or task.done_on is None or task.done_on >= since]
+            for task in shown:
                 card = TaskCard(task, today)
                 card.clicked.connect(lambda task=task: self.select(("task", task.meeting_id, task.key)))
                 card.open_requested.connect(lambda task=task: self.open_meeting.emit(task.meeting_id))
                 card.move_requested.connect(lambda state, task=task: self.move_task(task, state))
                 card.done_toggled.connect(lambda done, task=task: self._set_done(task, done))
                 cards.append(card)
-            column.set_cards(cards)
+            column.set_cards(cards, hidden=len(tasks) - len(shown))
         if self._tasks:
             self.stack.setCurrentWidget(self.board)
         else:
@@ -726,7 +808,7 @@ class TasksPage(QWidget):
         for card in self.decision_cards:
             card.set_selected(card.decision == decision)
         if task is not None:
-            self.detail.show_task(task, today, self._place.get(task.meeting_id, VAULT_LABEL))
+            self.detail.show_task(task, today, self._place.get(task.meeting_id, VAULT_LABEL), self._owner_names)
         elif decision is not None:
             others = [item.text for item in self._decisions
                       if item.meeting_id == decision.meeting_id and item.text != decision.text]
@@ -738,7 +820,7 @@ class TasksPage(QWidget):
         """Move a task to a board column and keep it there (tasks.json)."""
         if state == task.column:
             return
-        set_state(self.store.root / task.meeting_id, task.key, state)
+        set_state(self.store.root / task.meeting_id, task.key, state, on=self.today())
         self.refresh()
 
     def _move_selected(self, state: str) -> None:
@@ -752,7 +834,20 @@ class TasksPage(QWidget):
             self.move_task(task, state)
 
     def _set_done(self, task: MeetingTask, done: bool) -> None:
-        set_done(self.store.root / task.meeting_id, task.key, done)
+        set_done(self.store.root / task.meeting_id, task.key, done, on=self.today())
+        self.refresh()
+
+    def _save_selected(self, owner: str, solution: str) -> None:
+        """Keep the selected task's new owner and solution (tasks.json); its minutes' owner needs no copy."""
+        task = self._selected_task()
+        if task is None:
+            return
+        folder = self.store.root / task.meeting_id
+        if owner_key(owner) != owner_key(task.owner):
+            set_owner(folder, task.key, "" if owner_key(owner) == owner_key(task.owner_said) else owner)
+        if solution != task.solution:
+            set_solution(folder, task.key, solution)
+        self.detail.drop_edits()
         self.refresh()
 
     def _places(self) -> dict[str, str]:
@@ -791,6 +886,8 @@ class TasksPage(QWidget):
         owners: dict[str, str] = {}
         for task in tasks:
             owners.setdefault(owner_key(task.owner), task.owner)  # the first spelling seen names the person
+        people = {owner_key(person.name): person.name for person in load_people(self.store.root)}
+        self._owner_names = [name for key, name in sorted({**people, **owners}.items()) if key]
         self.owner_combo.blockSignals(True)
         self.owner_combo.clear()
         self.owner_combo.addItem("Todos los responsables", _ALL)

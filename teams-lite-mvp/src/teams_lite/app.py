@@ -243,6 +243,11 @@ QLabel#columnEmpty {
     font-size: 13px;
     padding: 18px 0;
 }
+QLabel#columnHidden {
+    color: #7D84B8;
+    font-size: 12px;
+    padding: 2px 0 0 0;
+}
 QFrame#taskCard, QFrame#decisionCard {
     background: #1E2156;
     border: 1px solid #3D4385;
@@ -305,6 +310,18 @@ QLabel#detailValue {
     background: rgba(30, 33, 86, 200);
     color: #EEF0FF;
     font-size: 13px;
+}
+QPlainTextEdit#solutionInput {
+    padding: 6px 8px;
+    border: 1px solid #3D4385;
+    border-radius: 10px;
+    background: #0A1030;
+    color: #EEF0FF;
+    font-size: 13px;
+    selection-background-color: #2E3470;
+}
+QPlainTextEdit#solutionInput:focus {
+    border: 1px solid #8BF5E8;
 }
 QLabel#statePillSmall {
     padding: 3px 12px;
@@ -782,6 +799,12 @@ QComboBox {
 }
 QComboBox:disabled {
     color: #6E74A6;
+}
+QComboBox QLineEdit {
+    min-height: 0;
+    padding: 0;
+    border: none;
+    background: transparent;
 }
 QComboBox QAbstractItemView {
     background: #12153F;
