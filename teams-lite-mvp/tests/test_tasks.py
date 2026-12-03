@@ -15,9 +15,12 @@ from teams_lite.tasks import (
     overdue_tasks,
     parse_tasks,
     set_done,
+    set_owner,
+    set_solution,
     set_state,
     task_key,
 )
+from teams_lite.people import Person, save_people
 
 MINUTES = """# Minuta: Daily
 
@@ -80,8 +83,9 @@ class TaskStatusTests(unittest.TestCase):
         meeting = self._meeting('Daily', MINUTES)
         folder = self.store.root / meeting
         key = task_key('Migrar el CRM', 'Luis')
-        set_done(folder, key, True)
-        self.assertEqual({'done': [key]}, json.loads((folder / TASKS_FILE).read_text(encoding='utf-8')))
+        set_done(folder, key, True, on=date(2026, 12, 3))
+        self.assertEqual({'done': [key], 'done_on': {key: '2026-12-03'}},
+                         json.loads((folder / TASKS_FILE).read_text(encoding='utf-8')))
         self.assertEqual({key}, load_done(folder))
         # Regenerated minutes word the same task differently only in case and formatting.
         (folder / 'minutes.md').write_text(MINUTES.replace('Migrar el **CRM**', 'Migrar el crm'), encoding='utf-8')
@@ -147,9 +151,10 @@ class TaskStatusTests(unittest.TestCase):
 
         set_done(folder, sent.key, False)  # it was not really finished
         self.assertFalse(list_tasks(self.store)[0].done)
-        set_done(folder, sent.key, True)
+        set_done(folder, sent.key, True, on=date(2026, 12, 3))
         self.assertTrue(list_tasks(self.store)[0].done)
-        self.assertEqual({'done': [sent.key]}, json.loads((folder / TASKS_FILE).read_text(encoding='utf-8')))
+        self.assertEqual({'done': [sent.key], 'done_on': {sent.key: '2026-12-03'}},
+                         json.loads((folder / TASKS_FILE).read_text(encoding='utf-8')))
 
 
     def _started(self, meeting, when):
@@ -229,6 +234,59 @@ class TaskStatusTests(unittest.TestCase):
         self.assertNotIn(migrate, json.loads((folder / TASKS_FILE).read_text(encoding='utf-8'))['state'])
         with self.assertRaises(ValueError):
             set_state(folder, migrate, 'archived')
+
+    def test_a_task_owner_can_be_changed_and_its_solution_saved(self):
+        meeting = self._meeting('Daily', '## Tareas\n| Tarea | Responsable | Fecha |\n|---|---|---|\n'
+                                '| Migrar el CRM | Luis | viernes |\n')
+        folder = self.store.root / meeting
+        key = task_key('Migrar el CRM', 'Luis')
+        save_people(self.store.root, [Person('Ana Pérez', ('Ana',))])
+
+        set_owner(folder, key, '  Ana ')
+        set_solution(folder, key, '  Se migró con el script de exportación.\n')
+        [task] = list_tasks(self.store)
+        self.assertEqual(('Ana Pérez', 'Luis', 'Se migró con el script de exportación.'),
+                         (task.owner, task.owner_said, task.solution))  # the new owner is a person too
+        self.assertEqual(key, task.key)  # still the same task: its status and column follow it
+
+        set_state(folder, key, 'progress')  # moving or finishing it keeps both
+        set_done(folder, key, True, on=date(2026, 12, 4))
+        self.assertEqual({'done': [key], 'state': {key: 'progress'}, 'owner': {key: 'Ana'},
+                          'solution': {key: 'Se migró con el script de exportación.'},
+                          'done_on': {key: '2026-12-04'}},
+                         json.loads((folder / TASKS_FILE).read_text(encoding='utf-8')))
+        [task] = list_tasks(self.store)
+        self.assertEqual(('Ana Pérez', 'Se migró con el script de exportación.'), (task.owner, task.solution))
+
+        set_owner(folder, key, ' ')  # blank goes back to the minutes' owner
+        set_solution(folder, key, '')
+        [task] = list_tasks(self.store)
+        self.assertEqual(('Luis', ''), (task.owner, task.solution))
+        saved = json.loads((folder / TASKS_FILE).read_text(encoding='utf-8'))
+        self.assertNotIn('owner', saved)
+        self.assertNotIn('solution', saved)
+
+    def test_a_done_task_remembers_the_day_it_was_finished(self):
+        meeting = self._meeting('Daily', '## Tareas\n| Tarea | Responsable | Fecha |\n|---|---|---|\n'
+                                '| Migrar el CRM | Luis | viernes |\n| Enviar el acta | Bea | Realizado |\n')
+        self._started(meeting, '2026-11-10T15:00:00+00:00')
+        folder = self.store.root / meeting
+        migrate = task_key('Migrar el CRM', 'Luis')
+
+        def finished():
+            return {task.text: task.done_on for task in list_tasks(self.store)}
+
+        # Done in the meeting: finished on its day. Not done: no day.
+        self.assertEqual({'Migrar el CRM': None, 'Enviar el acta': date(2026, 11, 10)}, finished())
+        set_state(folder, migrate, 'done', on=date(2026, 12, 2))
+        self.assertEqual(date(2026, 12, 2), finished()['Migrar el CRM'])
+        set_done(folder, migrate, False)
+        self.assertEqual(None, finished()['Migrar el CRM'])
+        self.assertNotIn('done_on', json.loads((folder / TASKS_FILE).read_text(encoding='utf-8')))
+        # Done before the day was kept, or with a damaged day: its meeting's day.
+        (folder / TASKS_FILE).write_text(json.dumps({'done': [migrate], 'done_on': {migrate: 'ayer'}}),
+                                         encoding='utf-8')
+        self.assertEqual(date(2026, 11, 10), finished()['Migrar el CRM'])
 
     def test_a_damaged_board_column_means_pending(self):
         meeting = self._meeting('Daily', '## Tareas\n| Tarea | Responsable | Fecha |\n|---|---|---|\n'

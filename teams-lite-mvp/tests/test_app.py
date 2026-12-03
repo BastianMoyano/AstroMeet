@@ -3828,7 +3828,7 @@ class TasksSectionUiTests(_DataDirUiCase):
             self.assertEqual(('Detalle de tarea', 'Revisar el contrato', 'Pendiente', 'Ana', 'mar 08/12 (estimada)',
                               'Kickoff · mar 01/12', 'Zenith'),
                              (detail.heading.text(), detail.title.text(), detail.state_pill.text(),
-                              detail.owner_value.text(), detail.due_value.text(), detail.meeting_value.text(),
+                              detail.owner_combo.currentText(), detail.due_value.text(), detail.meeting_value.text(),
                               detail.place_value.text()))
             self.assertIn('5 días hábiles', detail.due_value.toolTip())
 
@@ -3847,6 +3847,81 @@ class TasksSectionUiTests(_DataDirUiCase):
             self.assertEqual(0, window.side_nav.currentRow())
             self.assertEqual(meeting, window._selected_meeting_id())
             self.assertIs(window.transcript_stack.currentWidget(), window.minutes_view)
+        finally:
+            window.close()
+
+    def test_a_tasks_owner_and_solution_are_changed_in_its_detail_panel(self):
+        storage = Storage(self.data)
+        meeting = self._meeting(storage, 'Kickoff', '| Revisar el contrato | Ana | lunes |\n'
+                                '| Migrar el CRM | Luis | viernes |\n')
+        window = self._tasks_window(date(2026, 12, 1))
+        try:
+            window.side_nav.setCurrentRow(2)
+            page = window.tasks_page
+            self._card(page, 'Revisar el contrato').clicked.emit()
+            detail = page.detail
+            combo = detail.owner_combo
+            self.assertTrue(combo.isEditable())  # pick someone or type a new name
+            self.assertEqual(['Ana', 'Luis'], [combo.itemText(index) for index in range(combo.count())])
+            self.assertEqual(('Ana', ''), (combo.currentText(), detail.solution_input.toPlainText()))
+            self.assertFalse(detail.save_button.isEnabled())  # nothing to save yet
+
+            combo.setEditText('Bea')
+            detail.solution_input.setPlainText('Firmado por el cliente.')
+            self.assertTrue(detail.save_button.isEnabled())
+            self._card(page, 'Migrar el CRM').check.setChecked(True)  # the board changes: the edits stay
+            self.assertEqual(('Bea', 'Firmado por el cliente.'), (combo.currentText(), detail.solution_input.toPlainText()))
+            detail.save_button.click()
+
+            card = self._card(page, 'Revisar el contrato')
+            self.assertEqual('Bea', card.owner_label.text())
+            self.assertTrue(card.property('selected'))
+            self.assertFalse(detail.save_button.isEnabled())
+            self.assertIn('Bea', [page.owner_combo.itemText(index) for index in range(page.owner_combo.count())])
+            self.assertIn('Ana', combo.toolTip())  # who the minutes named
+        finally:
+            window.close()
+
+        window = self._window()  # saved with the meeting
+        try:
+            window.side_nav.setCurrentRow(2)
+            page = window.tasks_page
+            self._card(page, 'Revisar el contrato').clicked.emit()
+            self.assertEqual(('Bea', 'Firmado por el cliente.'),
+                             (page.detail.owner_combo.currentText(), page.detail.solution_input.toPlainText()))
+            page.detail.owner_combo.setEditText('')  # blank: back to the minutes' owner
+            page.detail.save_button.click()
+            self.assertEqual('Ana', self._card(page, 'Revisar el contrato').owner_label.text())
+            self.assertTrue((self.data / meeting / 'tasks.json').exists())
+        finally:
+            window.close()
+
+    def test_the_done_column_shows_recently_finished_tasks_unless_all_are_asked_for(self):
+        storage = Storage(self.data)
+        self._meeting(storage, 'Antigua', '| Enviar el acta | Bea | Realizado |\n',
+                      started='2026-10-20T15:00:00+00:00')
+        self._meeting(storage, 'Daily', '| Migrar el CRM | Luis | viernes |\n| Revisar el contrato | Ana | lunes |\n')
+        window = self._tasks_window(date(2026, 12, 1))
+        try:
+            window.side_nav.setCurrentRow(2)
+            page = window.tasks_page
+            done = page.columns['done']
+            self._card(page, 'Migrar el CRM').check.setChecked(True)  # finished today
+            self.assertEqual(['Últimos 7 días', 'Últimos 30 días', 'Todas'],
+                             [done.range_combo.itemText(index) for index in range(done.range_combo.count())])
+            self.assertEqual(['Migrar el CRM'], [row[0] for row in self._rows(page, 'done')])
+            self.assertEqual('1', done.count_label.text())
+            self.assertFalse(done.hidden_label.isHidden())
+            self.assertEqual('1 más antigua oculta', done.hidden_label.text())
+            self.assertEqual('1 pendiente · 2 hechas · 0 decisiones', page.summary())  # still counted
+            self.assertFalse(any(column.range_combo for state, column in page.columns.items() if state != 'done'))
+
+            done.range_combo.setCurrentIndex(done.range_combo.findText('Últimos 30 días'))
+            self.assertEqual(['Migrar el CRM'], [row[0] for row in self._rows(page, 'done')])
+            done.range_combo.setCurrentIndex(done.range_combo.findText('Todas'))
+            self.assertEqual(['Migrar el CRM', 'Enviar el acta'], [row[0] for row in self._rows(page, 'done')])
+            self.assertEqual('2', done.count_label.text())
+            self.assertTrue(done.hidden_label.isHidden())
         finally:
             window.close()
 
@@ -4034,6 +4109,8 @@ class TasksSectionUiTests(_DataDirUiCase):
         try:
             window.side_nav.setCurrentRow(2)
             page = window.tasks_page
+            done = page.columns['done'].range_combo
+            done.setCurrentIndex(done.findText('Todas'))  # it was finished at the meeting, eight days ago
             self.assertEqual([('Enviar el acta', 'Ana', 'Hecha en la reunión', 'Seguimiento')], self._rows(page, 'done'))
             self.assertTrue(self._card(page, 'Enviar el acta').check.isChecked())
             self.assertEqual('0 pendientes · 1 hecha · 0 decisiones', page.summary())
