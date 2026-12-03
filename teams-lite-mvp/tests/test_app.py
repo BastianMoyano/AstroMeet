@@ -673,7 +673,7 @@ class MascotUiTests(unittest.TestCase):
                 self.assertEqual(mascot.sprite.pixmap().width(), 64 * 4)
                 self.assertEqual(page.character_combo.currentData(), 'astro')
                 self.assertEqual([page.character_combo.itemData(i) for i in range(page.character_combo.count())],
-                                 ['astro', 'brasa'])
+                                 ['astro', 'aster', 'brasa'])
                 page.character_combo.setCurrentIndex(page.character_combo.findData('brasa'))
                 self.assertEqual(mascot.sprite.pixmap().width(), 16 * 4)  # the user's 16 px frames
                 self.assertEqual(load_mascot_settings(d).character, 'brasa')
