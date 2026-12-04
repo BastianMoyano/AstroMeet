@@ -1,4 +1,4 @@
 """Teams Lite MVP."""
 
-__version__ = "0.17.3"
+__version__ = "0.17.4"
 
