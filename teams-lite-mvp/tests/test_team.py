@@ -175,6 +175,42 @@ class ColleagueTests(_Colleagues):
         save_team_settings(self.theirs, self.ana)
         self.assertEqual(str(self.shared), load_team_settings(self.theirs).folder)  # what she is shown
 
+    def test_a_pick_one_level_off_finds_the_team_above_or_below(self):
+        team = self.shared / 'OneDrive' / 'Proyecto'  # the folder Bastián shared, inside a synced root
+        team.mkdir(parents=True)
+        (self.shared / TEAM_DIR / f'{self.bastian.member_id}.json').unlink()  # his only file is in `team`
+        self.bastian.folder = str(team)
+        publish(self.store, self.bastian, 'Bastián', at(10))
+        (team.parent / 'Otro').mkdir()  # a sibling without the team
+        for picked in (team.parent, team / 'Actas'):  # the root above it, or a folder inside it
+            picked.mkdir(exist_ok=True)
+            self.ana.folder = str(picked)
+            members, _applied = sync(self.ana_store, self.ana, 'Ana', at(11))
+            self.assertEqual(['Bastián'], [member['name'] for member in members])
+            self.assertEqual(str(team), self.ana.folder)
+            self.assertEqual(str(team), load_team_settings(self.theirs).folder)  # kept, and what she is shown
+            self.assertTrue((team / TEAM_DIR / f'{self.ana.member_id}.json').exists())  # next to Bastián's
+        self.assertFalse((team.parent / TEAM_DIR).exists())
+        self.assertFalse((team / 'Actas' / TEAM_DIR).exists())
+
+    def test_a_pick_where_only_her_own_file_is_moves_to_the_team_next_to_it(self):
+        picked = self.shared / 'Equipo'
+        picked.mkdir()
+        self.ana.folder = str(picked)
+        publish(self.ana_store, self.ana, 'Ana', at(10))  # she picked a folder inside the shared one before this fix
+        members, _applied = sync(self.ana_store, self.ana, 'Ana', at(11))
+        self.assertEqual(['Bastián'], [member['name'] for member in members])
+        self.assertEqual(str(self.shared), self.ana.folder)
+
+    def test_a_pick_with_no_team_near_it_is_kept_as_chosen(self):
+        picked = self.shared / 'Nuevo'
+        (picked / 'Actas').mkdir(parents=True)
+        (self.shared / TEAM_DIR / f'{self.bastian.member_id}.json').unlink()  # nobody else has written yet
+        self.ana.folder = str(picked)
+        sync(self.ana_store, self.ana, 'Ana', at(11))
+        self.assertEqual(str(picked), self.ana.folder)
+        self.assertTrue((picked / TEAM_DIR / f'{self.ana.member_id}.json').exists())
+
     def test_her_change_shows_at_once_for_her_and_reaches_the_owner_once(self):
         task = self.ana_tasks()[0]
         record_change(self.theirs, self.ana, task, state='done', solution='Migrado con el script', now=at(11))

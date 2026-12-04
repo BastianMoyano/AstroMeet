@@ -21,7 +21,15 @@ from PySide6.QtWidgets import (
 from .people import person_key
 from .speakers import load_local_name
 from .storage import Storage
-from .team import TEAM_FILE, TeamSettings, leave, load_team_settings, read_members, save_team_settings
+from .team import (
+    TEAM_FILE,
+    TeamSettings,
+    find_shared_folder,
+    leave,
+    load_team_settings,
+    read_members,
+    save_team_settings,
+)
 
 NO_FOLDER_TEXT = "Sin carpeta: elige una para compartir tareas con tu equipo."
 NO_NAME_TEXT = ("Escribe «Tu nombre en la transcripción» en Grabar: así sabe AstroMeet qué tareas del equipo son "
@@ -160,7 +168,7 @@ class TeamCard(QFrame):
         if not folder:
             return
         settings = load_team_settings(self.store.root)  # makes this PC's member id on first use
-        settings.folder = str(Path(folder))
+        settings.folder = find_shared_folder(str(Path(folder)), settings.member_id)
         self._save(settings)
         self.status.emit(f"Carpeta del equipo: {settings.folder}", "success")
 

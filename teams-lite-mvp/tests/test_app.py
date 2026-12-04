@@ -4779,6 +4779,10 @@ class TeamSettingsUiTests(_DataDirUiCase):
             card.choose_folder = lambda: str(self.out / TEAM_DIR)  # one level too far: the shared folder is above
             card.change_button.click()
             self.assertEqual(f'Carpeta: {self.out}', card.folder_label.text())
+            (self.out / 'Actas').mkdir()
+            card.choose_folder = lambda: str(self.out / 'Actas')  # a folder inside it: the team is one level up
+            card.change_button.click()
+            self.assertEqual(f'Carpeta: {self.out}', card.folder_label.text())
             card.choose_folder = lambda: str(self.out)
             card.change_button.click()
             self.assertEqual(f'Carpeta: {self.out}', card.folder_label.text())

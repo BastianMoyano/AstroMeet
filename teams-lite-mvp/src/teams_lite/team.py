@@ -135,6 +135,37 @@ def shared_folder(folder: str) -> str:
     return folder
 
 
+def _has_colleagues(folder: Path, member_id: str) -> bool:
+    """Whether `folder` holds the team: someone else's file in its `astromeet-equipo`."""
+    try:
+        return any(path.stem != member_id for path in (folder / TEAM_DIR).glob("*.json"))
+    except OSError:
+        return False
+
+
+def find_shared_folder(folder: str, member_id: str) -> str:
+    """The folder the team shares, looked for one level around the pick when the team is not in it.
+
+    A colleague who picks the synced root above the shared folder, or a folder inside it, still meets the team:
+    the pick itself wins when someone else's file is there; otherwise the folder above it, then the only folder
+    below it, where someone else's file is. With no colleague's file near it, the pick is kept as chosen.
+    """
+    picked = shared_folder(folder)
+    if not picked:
+        return picked
+    base = Path(picked)
+    if _has_colleagues(base, member_id):
+        return picked
+    if base.parent != base and _has_colleagues(base.parent, member_id):
+        return str(base.parent)
+    try:
+        below = [child for child in base.iterdir()
+                 if child.is_dir() and child.name.casefold() != TEAM_DIR and _has_colleagues(child, member_id)]
+    except OSError:
+        below = []
+    return str(below[0]) if len(below) == 1 else picked
+
+
 def _team_folder(settings: TeamSettings) -> Path | None:
     """The shared folder's member files; None when no folder was chosen or it is not there."""
     folder = shared_folder(settings.folder)
@@ -373,6 +404,10 @@ def sync(store: Storage, settings: TeamSettings, name: str, now: datetime) -> tu
     """
     if not settings.folder:
         return [], []
+    found = find_shared_folder(settings.folder, settings.member_id)
+    if found != settings.folder:  # picked one level off: from now on, the folder where the team is
+        settings.folder = found
+        save_team_settings(store.root, settings)
     if publish(store, settings, name, now) is None:
         raise FileNotFoundError(f"No se encuentra la carpeta del equipo: {settings.folder}")
     members = read_members(settings)
