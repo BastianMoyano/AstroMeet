@@ -4698,13 +4698,55 @@ class TeamTasksUiTests(_DataDirUiCase):
         finally:
             window.close()
 
-    def test_the_team_syncs_every_minute_without_losing_her_edits(self):
+    def test_a_colleagues_new_file_is_synced_as_soon_as_it_arrives(self):
         from teams_lite.team import publish
         window = self._window()
         try:
             window.side_nav.setCurrentRow(2)
             page = window.tasks_page
-            self.assertEqual(60_000, window.team_timer.interval())
+            team = self.out / 'astromeet-equipo'
+            colleague = team / f'{self.owner_team.member_id}.json'
+            watched = {Path(path) for path in page._team_watcher.directories() + page._team_watcher.files()}
+            self.assertEqual({team, colleague}, watched)  # her own file is not watched: she writes it herself
+            self._minutes('| Migrar el CRM | Ana | 04/12/2026 |\n| Enviar el acta | Ana | 07/12/2026 |\n')
+            publish(self.owner, self.owner_team, 'Bastián', self.at(12))  # OneDrive brings his new file
+            deadline = time.monotonic() + 10
+            while 'Enviar el acta' not in self._texts(page) and time.monotonic() < deadline:
+                QTest.qWait(50)  # no timer fires meanwhile: only the folder watcher can bring it
+            self.assertIn('Enviar el acta', self._texts(page))
+            self.assertIn(colleague, {Path(path) for path in page._team_watcher.files()})  # still watched after
+            synced = []
+            page.team_synced.connect(lambda when, error: synced.append(error))
+            QTest.qWait(4_000)
+            self.assertLessEqual(len(synced), 1)  # her own file, rewritten by a sync, never starts another loop
+            self.assertFalse(page._team_soon.isActive())
+        finally:
+            window.close()
+
+    def test_a_burst_of_folder_changes_syncs_once_a_moment_later(self):
+        window = self._window()
+        try:
+            window.side_nav.setCurrentRow(2)
+            page = window.tasks_page
+            synced = []
+            page.team_synced.connect(lambda when, error: synced.append(error))
+            for _ in range(3):  # OneDrive writes a file in steps
+                page._team_watcher.directoryChanged.emit(str(self.out / 'astromeet-equipo'))
+            self.assertEqual([], synced)
+            self.assertTrue(page._team_soon.isActive())
+            self.assertEqual(1_500, page._team_soon.interval())
+            page._team_soon.timeout.emit()
+            self.assertEqual([''], synced)
+        finally:
+            window.close()
+
+    def test_the_team_syncs_every_20_seconds_without_losing_her_edits(self):
+        from teams_lite.team import publish
+        window = self._window()
+        try:
+            window.side_nav.setCurrentRow(2)
+            page = window.tasks_page
+            self.assertEqual(20_000, window.team_timer.interval())
             self.assertTrue(window.team_timer.isActive())
             self._minutes('| Migrar el CRM | Ana | 04/12/2026 |\n| Enviar el acta | Ana | 07/12/2026 |\n')
             publish(self.owner, self.owner_team, 'Bastián', self.at(12))

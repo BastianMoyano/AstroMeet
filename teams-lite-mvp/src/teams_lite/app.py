@@ -124,6 +124,7 @@ from .window_capture import FrameSampler, TeamsWindowUnavailable, capture_teams_
 
 
 OVERDUE_WARNING_DELAY_MS = 5_000
+TEAM_SYNC_MS = 20_000  # the periodic team sync, in case a change in the shared folder went unnoticed
 MORNING_HOUR = 8  # the daily task notice comes from this local hour
 DEFAULT_MEETING_TITLE = "Reunión de Teams"  # replaced by the Teams meeting's subject when one is open
 
@@ -1403,7 +1404,7 @@ class MainWindow(QMainWindow):
         self.timer.start(2_000)
         self.team_timer = QTimer(self)  # colleagues' changes arrive, and this PC's go out, while AstroMeet is open
         self.team_timer.timeout.connect(self.tasks_page.sync_team)
-        self.team_timer.start(60_000)
+        self.team_timer.start(TEAM_SYNC_MS)  # a fallback: a colleague's file arriving syncs at once (tasks_ui)
         self._call_watcher = CallWatcher()
         self._call_end_watcher = CallEndWatcher()
         self._placeholder_title: tuple[str, str] | None = None  # (meeting, title) waiting for the Teams subject

@@ -18,6 +18,7 @@ from teams_lite.team import (
     save_team_settings,
     sync,
     team_tasks,
+    watched_paths,
 )
 
 TABLE = '## Tareas\n| Tarea | Responsable | Fecha |\n|---|---|---|\n'
@@ -210,6 +211,13 @@ class ColleagueTests(_Colleagues):
         sync(self.ana_store, self.ana, 'Ana', at(11))
         self.assertEqual(str(picked), self.ana.folder)
         self.assertTrue((picked / TEAM_DIR / f'{self.ana.member_id}.json').exists())
+
+    def test_what_to_watch_is_the_team_folder_and_each_colleagues_file(self):
+        publish(self.ana_store, self.ana, 'Ana', at(10))
+        team = self.shared / TEAM_DIR
+        self.assertEqual([team, team / f'{self.bastian.member_id}.json'], watched_paths(self.ana))
+        self.ana.folder = ''
+        self.assertEqual([], watched_paths(self.ana))  # no team: nothing to watch
 
     def test_her_change_shows_at_once_for_her_and_reaches_the_owner_once(self):
         task = self.ana_tasks()[0]

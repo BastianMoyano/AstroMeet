@@ -8,7 +8,7 @@ import html
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from PySide6.QtCore import QDate, QMimeData, QPoint, Qt, Signal
+from PySide6.QtCore import QDate, QFileSystemWatcher, QMimeData, QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QDrag, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -40,7 +40,7 @@ from .people import load_people, person_key
 from .people_ui import PeopleDialog
 from .room import EmptyState, SectionHeader
 from .speakers import load_local_name
-from .team import TEAM_FILE, load_team_settings, read_members, record_change, team_tasks
+from .team import TEAM_FILE, load_team_settings, read_members, record_change, team_tasks, watched_paths
 from .team import sync as sync_team
 from .storage import ANY, Storage
 from .tasks import (
@@ -75,6 +75,7 @@ STATE_NAMES = {"pending": "Pendiente", "progress": "En progreso", "blocked": "Bl
 COLUMN_ICONS = {"pending": ("list", "#B9A4FF"), "progress": ("play", "#7DB7FF"), "blocked": ("alert", "#F87171"),
                 "done": ("check", "#63D69A")}
 OVERDUE_COLOR = "#F87171"  # the app's danger color
+TEAM_SETTLE_MS = 1_500  # after a change in the team folder, wait this long for OneDrive to finish writing
 COLUMN_MIN_WIDTH = 220  # narrower windows scroll the board sideways instead of squeezing the cards
 DAY_MIN_WIDTH = 260  # a card needs about 230 px; Semana scrolls sideways instead of cutting its cards
 _WEEKDAYS = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
@@ -880,6 +881,14 @@ class TasksPage(QWidget):
         self._team: list[MeetingTask] = []  # colleagues' shared tasks that are this person's
         self._team_name = ""
         self._synced_team: list[MeetingTask] | None = None  # just synced by the timer, for the next refresh
+        # A colleague's file arriving in the team folder syncs a moment later, not at the next periodic sync.
+        self._team_watcher = QFileSystemWatcher(self)
+        self._team_watcher.directoryChanged.connect(self._team_folder_changed)
+        self._team_watcher.fileChanged.connect(self._team_folder_changed)
+        self._team_soon = QTimer(self)
+        self._team_soon.setSingleShot(True)
+        self._team_soon.setInterval(TEAM_SETTLE_MS)
+        self._team_soon.timeout.connect(self.sync_team)
         page_layout = QVBoxLayout(self)
         page_layout.setContentsMargins(32, 20, 32, 24)
         page_layout.setSpacing(14)
@@ -1138,6 +1147,7 @@ class TasksPage(QWidget):
         """
         settings = self._team_settings()
         if settings is None:
+            self._watch_team(None)
             return [], []
         self._team_name = load_local_name(self.store.root)
         now, error = self.now(), ""
@@ -1154,8 +1164,27 @@ class TasksPage(QWidget):
             team = team_tasks(members, settings, self._team_name)
         except Exception as exc:  # noqa: BLE001
             team, error = list(self._team), error or str(exc) or type(exc).__name__
+        self._watch_team(settings)
         self.team_synced.emit(now, error)
         return team, applied
+
+    def _watch_team(self, settings) -> None:
+        """Watch the team folder as it is now: a colleague's file replaced by OneDrive drops out of the watch."""
+        try:
+            wanted = {Path(path) for path in watched_paths(settings)} if settings else set()
+        except OSError:
+            wanted = set()
+        watcher = self._team_watcher
+        watched = watcher.directories() + watcher.files()
+        if {Path(path) for path in watched} == wanted:
+            return
+        if watched:
+            watcher.removePaths(watched)
+        if wanted:
+            watcher.addPaths([str(path) for path in sorted(wanted)])
+
+    def _team_folder_changed(self, _path: str) -> None:
+        self._team_soon.start()  # restarted by every step of a write: one sync once the folder settles
 
     def sync_team(self) -> None:
         """The periodic team sync: show what changed, never while a task is being edited or dragged."""

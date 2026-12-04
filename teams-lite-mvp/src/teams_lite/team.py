@@ -174,6 +174,15 @@ def _team_folder(settings: TeamSettings) -> Path | None:
     return Path(folder) / TEAM_DIR
 
 
+def watched_paths(settings: TeamSettings) -> list[Path]:
+    """What to watch for a colleague's change: the team files' folder (a file added, renamed or removed) and each
+    colleague's file (rewritten in place). This install's own file is left out: it writes that one itself."""
+    folder = _team_folder(settings)
+    if folder is None or not folder.is_dir():
+        return []
+    return [folder, *(path for path in sorted(folder.glob("*.json")) if path.stem != settings.member_id)]
+
+
 def _own_file(settings: TeamSettings) -> Path | None:
     folder = _team_folder(settings)
     return folder / f"{settings.member_id}.json" if folder else None
