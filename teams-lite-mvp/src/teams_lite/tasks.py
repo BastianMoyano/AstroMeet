@@ -519,12 +519,36 @@ def _decisions_said(store: Storage, meeting: dict) -> str:
         decisions = parse_decisions(load_minutes(store.root / meeting["id"]) or "")
     except (OSError, UnicodeDecodeError):
         return ""
+    return _decisions_text(decisions)
+
+
+def _decisions_text(decisions: list[str]) -> str:
     if not decisions:
         return ""
     said = " Últimas decisiones: " + "; ".join(decision.rstrip(" .") for decision in decisions[:RECAP_DECISIONS])
     if len(decisions) > RECAP_DECISIONS:
         said += f" y {len(decisions) - RECAP_DECISIONS} más"
     return said + "."
+
+
+def place_recap(store: Storage, organization_id: str, project_id: str | None, label: str, today: date) -> str:
+    """What an organization, or one of its projects, has pending, said before a meeting of it starts: its open
+    tasks, how many are overdue, and its latest decisions, newest meeting first."""
+    from .decisions import list_decisions  # decisions.py imports this module
+
+    project = ANY if project_id is None else project_id  # the organization itself: all of its projects too
+    pending = [task for task in list_tasks(store, organization_id=organization_id, project_id=project)
+               if not task.done]
+    if not pending:
+        said = f"En {label} no hay tareas pendientes."
+    else:
+        said = f"En {label} hay {_count(len(pending), 'tarea pendiente', 'tareas pendientes')}"
+        overdue = sum(task.is_overdue(today) for task in pending)
+        if overdue:
+            said += ", " + _count(overdue, "vencida", "vencidas")
+        said += "."
+    decisions = list_decisions(store, organization_id=organization_id, project_id=project)
+    return said + _decisions_text([decision.text for decision in decisions])
 
 
 _SHORT_WEEKDAYS = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")

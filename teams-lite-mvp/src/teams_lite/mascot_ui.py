@@ -448,10 +448,10 @@ class MascotSettingsPage(QWidget):
             "Si grabas una llamada y la aplicación suelta el micrófono unos segundos, Astro pregunta una vez"
         )
         self.ask_on_call_end_checkbox.setChecked(settings.ask_on_call_end)
-        self.recap_on_call_checkbox = QCheckBox("Repasar la reunión anterior cuando empieza una llamada")
+        self.recap_on_call_checkbox = QCheckBox("Repasar los pendientes del proyecto cuando empieza una llamada")
         self.recap_on_call_checkbox.setToolTip(
-            "Si la reunión de Teams se llama igual que una anterior, Astro dice cuántas tareas dejó pendientes "
-            "y sus últimas decisiones"
+            "Astro reconoce el proyecto por el título de la reunión de Teams (una reunión anterior con el mismo "
+            "título, o el nombre del proyecto en el título) y dice sus tareas pendientes y sus últimas decisiones"
         )
         self.recap_on_call_checkbox.setChecked(settings.recap_on_call)
         for checkbox in self._option_checkboxes():

@@ -15,7 +15,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtCore import QEvent, Qt, QUrl
 from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QBoxLayout, QTextBrowser
+from PySide6.QtWidgets import QApplication, QBoxLayout, QLabel, QTextBrowser
 
 from teams_lite.app import APP_STYLESHEET, COLORS, _MEETING_ROLE, MainWindow
 from teams_lite.config import AppConfig
@@ -396,6 +396,19 @@ class QuickStartTests(unittest.TestCase):
                 window.start_recording()
                 meeting = storage.get_meeting(window.meeting_id)
                 self.assertEqual((zenith, crm), (meeting['organization_id'], meeting['project_id']))
+            finally:
+                self._close(window)
+
+    def test_a_place_chosen_in_the_calls_question_is_never_filed_by_title(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch('teams_lite.app.Recorder', _FakeRecorder),                 mock.patch('teams_lite.app.teams_meeting_title', return_value='Daily Zenith'):
+            storage = Storage(d)
+            self._previous_daily(storage)
+            window = self._window(d)
+            try:
+                window._start_recording('Reunión rápida', None, None, name_from_teams=True, keep_place=True)
+                meeting = storage.get_meeting(window.meeting_id)
+                self.assertEqual('Daily Zenith', meeting['title'])  # still named from Teams
+                self.assertIsNone(meeting['organization_id'])  # but left in the Cofre she chose
             finally:
                 self._close(window)
 
@@ -3392,6 +3405,18 @@ class CallPromptUiTests(_DataDirUiCase):
             window._check_for_call()
             self.assertTrue(window.mascot.bubble.isHidden())  # asked once for this call
 
+            window._start_recording = mock.Mock(return_value=True)
+            window.mascot.record_button.click()
+            window.quick_start_recording.assert_not_called()  # first, where to record it
+            prompt = window._place_prompt
+            self.assertTrue(prompt.isVisible())
+            self.assertEqual('¿Dónde grabo la reunión?', prompt.windowTitle())
+            self.assertEqual((None, None), prompt.placement())  # no guess: Astro's place, the Cofre
+            prompt.accept()
+            window._start_recording.assert_called_once_with('Reunión rápida', None, None, name_from_teams=True,
+                                                            keep_place=True)
+
+            window._call_question_until = 0  # the question is over: Grabar records at once, as always
             window.mascot.record_button.click()
             window.quick_start_recording.assert_called_once_with()
         finally:
@@ -3430,8 +3455,13 @@ class CallPromptUiTests(_DataDirUiCase):
             self.assertTrue(prompt.isVisible())
             self.assertEqual('Parece que estás en una llamada de Teams. ¿Quieres grabar?', prompt.text())
             [record] = [button for button in prompt.buttons() if button.text() == 'Grabar']
+            window._start_recording = mock.Mock(return_value=True)
             record.click()
-            window.quick_start_recording.assert_called_once_with()
+            window.quick_start_recording.assert_not_called()  # first, where to record it
+            self.assertTrue(window._place_prompt.isVisible())
+            window._place_prompt.accept()
+            window._start_recording.assert_called_once_with('Reunión rápida', None, None, name_from_teams=True,
+                                                            keep_place=True)
         finally:
             window._call_prompt.close()
             window.close()
@@ -3627,6 +3657,33 @@ class CallRecapUiTests(_DataDirUiCase):
             window.mascot.bubble.hide()
             window._check_for_call()
             self.assertTrue(window.mascot.bubble.isHidden())  # once per call
+        finally:
+            window.close()
+
+    def test_the_project_named_in_the_title_gives_the_recap_and_the_place_to_record(self):
+        storage = Storage(self.data)
+        zenith = storage.create_organization('Zenith')
+        daily = storage.create_project(zenith, 'Daily')
+        kickoff = storage.create_meeting('Kickoff', organization_id=zenith, project_id=daily)
+        storage.finish_meeting(kickoff)
+        (self.data / kickoff / 'minutes.md').write_text(
+            '## Decisiones\n- Migrar en enero\n## Tareas\n| Tarea | Responsable | Fecha |\n|---|---|---|\n'
+            '| Migrar el CRM | Luis | 01/01/2020 |\n', encoding='utf-8')
+        window = self._window_in_daily()  # the Teams meeting is "Daily Zenith"
+        try:
+            window._check_for_call()
+            window._check_for_call()
+            self.assertEqual('En Zenith › Daily hay 1 tarea pendiente, 1 vencida. Últimas decisiones: Migrar en enero. '
+                             + self.PROMPT, window.mascot.bubble.text())
+            window._start_recording = mock.Mock(return_value=True)
+            window.mascot.record_button.click()
+            prompt = window._place_prompt
+            self.assertEqual((zenith, daily), prompt.placement())  # one click when the guess is right
+            self.assertIn('Zenith › Daily', prompt.findChild(QLabel, 'fieldHint').text())
+            prompt.picker.set_placement(None, None)  # she picks the Cofre instead
+            prompt.accept()
+            window._start_recording.assert_called_once_with('Reunión rápida', None, None, name_from_teams=True,
+                                                            keep_place=True)
         finally:
             window.close()
 

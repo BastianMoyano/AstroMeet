@@ -92,7 +92,7 @@ from .mascot import load_mascot_settings, resolve_placement, save_mascot_setting
 from .speakers import load_local_name, save_local_name
 from .astro import AstroMachine, AstroState
 from .astro_sprites import load_animations
-from .mascot_ui import MascotSettingsPage, MascotWidget
+from .mascot_ui import PROMPT_SECONDS, MascotSettingsPage, MascotWidget
 from .room import EmptyState, RoomStack, SectionHeader, SideRail
 from .moments import capture_moment, format_offset, load_moments, moments_for_minutes
 from .ocr import load_participants, merge_participants, read_teams_names
@@ -100,12 +100,12 @@ from .sharing import PackageError, export_meeting, import_meeting, read_package,
 from .storage import Storage
 from .backup_ui import BackupCard
 from .team_ui import TeamCard
-from .followup import previous_filing
+from .followup import guess_placement, previous_filing
 from .hours_ui import HoursCard
 from .minutes_templates import load_sections
 from .minutes_templates_ui import MinutesTemplateCard
 from .people import load_people
-from .tasks import list_tasks, meeting_day, meeting_recap, owners_due
+from .tasks import list_tasks, meeting_day, meeting_recap, owners_due, place_recap
 from .tasks_ui import TasksPage
 from .transcription import AudioSource, CapabilityError, export_transcript, transcribe_recordings
 from .updates import (
@@ -1409,6 +1409,9 @@ class MainWindow(QMainWindow):
         self._call_end_watcher = CallEndWatcher()
         self._placeholder_title: tuple[str, str] | None = None  # (meeting, title) waiting for the Teams subject
         self._recapped = False  # the current call already had its recap of the previous meeting
+        self._call_question_until = 0.0  # while Astro asks "¿Quieres grabar?", its Grabar asks where first
+        self._place_prompt: MoveMeetingDialog | None = None  # "¿Dónde grabo la reunión?"
+        self._keep_place: str | None = None  # the recording whose place was chosen by hand: never filed by title
         self._call_prompt: QMessageBox | None = None
         self._call_timer = QTimer(self)
         self._call_timer.timeout.connect(self._check_for_call)
@@ -1490,7 +1493,7 @@ class MainWindow(QMainWindow):
             recap = self._call_recap(recording)
         if started is not None and settings.ask_on_call:
             message = f"{recap} {call_prompt(started)}" if recap else call_prompt(started)
-            self._ask_about_call(message, "Grabar", "Ahora no", self.quick_start_recording, when_recording=False)
+            self._ask_about_call(message, "Grabar", "Ahora no", self._record_call, when_recording=False)
         elif ended is not None and settings.ask_on_call_end:
             self._ask_about_call(call_end_prompt(ended), "Terminar", "Seguir grabando", self.stop_recording,
                                  when_recording=True)
@@ -1500,20 +1503,67 @@ class MainWindow(QMainWindow):
                 self._astro_safely(self.mascot.say, recap)
 
     def _call_recap(self, recording: bool) -> str | None:
-        """What the last meeting with this Teams meeting's title left pending; None until the title is known."""
+        """What the place this Teams meeting belongs to has pending (`guess_placement`), or else what the last
+        meeting with its title left pending; None until the title is known."""
         subject = teams_meeting_title(self.config.teams_window_title)
         if not subject:
             return None
         self._recapped = True  # once per call, even when there is nothing to say
+        exclude = self.meeting_id if recording else None
         try:
-            return meeting_recap(self.store, subject, date.today(), exclude=self.meeting_id if recording else None)
+            guess = guess_placement(self.store, subject, exclude=exclude)
+            if guess is not None:
+                return place_recap(self.store, *guess, date.today())
+            return meeting_recap(self.store, subject, date.today(), exclude=exclude)
         except Exception as exc:  # noqa: BLE001 - a recap must never break call detection
             print(f"Meeting recap: {exc}", file=sys.stderr)
             return None
 
+    def _call_placement(self) -> tuple[str, str | None, str] | None:
+        """Where the open Teams meeting most likely belongs, from its title; None when nothing fits."""
+        subject = teams_meeting_title(self.config.teams_window_title)
+        if not subject:
+            return None
+        try:
+            return guess_placement(self.store, subject)
+        except Exception as exc:  # noqa: BLE001 - a guess must never keep anyone from recording
+            print(f"Meeting placement: {exc}", file=sys.stderr)
+            return None
+
+    def _record_call(self) -> None:
+        """Grabar from the call's question: ask where to record it first, with the guessed place chosen."""
+        self._call_question_until = 0.0
+        if self.recorder is not None:
+            return
+        settings = load_mascot_settings(self.store.root)
+        guess = self._call_placement()
+        if guess is not None:
+            organization_id, project_id, label = guess
+            note = f"Astro sugiere {label}, por el título de la reunión."
+        else:
+            organization_id, project_id, _problem = resolve_placement(self.store, settings)
+            note = ""
+        if self._place_prompt is not None:
+            self._place_prompt.close()
+        # A separate window on top of the call, like the question itself: the main window may be minimized.
+        dialog = MoveMeetingDialog(self.store, organization_id, project_id, None,
+                                   title="¿Dónde grabo la reunión?", action="Grabar", note=note)
+        dialog.setStyleSheet(self.styleSheet())
+        dialog.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
+        dialog.setWindowModality(Qt.WindowModality.NonModal)
+        dialog.accepted.connect(lambda: self._record_placed(settings.title, *dialog.placement()))
+        self._place_prompt = dialog
+        dialog.show()
+
+    def _record_placed(self, title: str, organization_id: str | None, project_id: str | None) -> None:
+        self.placement_picker.set_placement(organization_id, project_id)  # recent recordings follow it
+        self._start_recording(title, organization_id, project_id, name_from_teams=True, keep_place=True)
+
     def _ask_about_call(self, message: str, accept: str, reject: str, action, *, when_recording: bool) -> None:
         """Astro asks with its actions unfolded (Grabar or Detener one click away); without Astro, a window asks."""
         if self.mascot_page.settings().enabled:
+            if not when_recording:
+                self._call_question_until = time.monotonic() + PROMPT_SECONDS  # Astro's Grabar answers it
             self._astro_safely(self.mascot.ask_to_record, message)
             return
         # Astro is hidden: a small window on top of the call asks instead, without blocking anything.
@@ -1836,6 +1886,8 @@ class MainWindow(QMainWindow):
     def _toggle_recording_from_mascot(self) -> None:
         if self.recorder is not None:
             self.stop_recording()
+        elif time.monotonic() < self._call_question_until:
+            self._record_call()  # answering "¿Quieres grabar?": where to record it first
         else:
             self.quick_start_recording()
 
@@ -2772,8 +2824,9 @@ class MainWindow(QMainWindow):
             self._set_status(f"Grabando. {problem}", tone="warning")
 
     def _start_recording(self, title: str, organization_id: str | None, project_id: str | None, *,
-                         name_from_teams: bool = False) -> bool:
-        """`name_from_teams`: the title is the app's placeholder, so the Teams meeting's subject replaces it."""
+                         name_from_teams: bool = False, keep_place: bool = False) -> bool:
+        """`name_from_teams`: the title is the app's placeholder, so the Teams meeting's subject replaces it.
+        `keep_place`: the place was chosen by hand, the Cofre too, so it is never filed by its title."""
         if self.recorder is not None:
             return False
         try:
@@ -2791,6 +2844,7 @@ class MainWindow(QMainWindow):
             return False
         self.meeting_id = meeting_id
         self.recorder = recorder
+        self._keep_place = meeting_id if keep_place else None
         self._recording_origin = recording_origin
         self._audio_warnings_shown = 0
         self._moment_count = 0
@@ -2827,7 +2881,7 @@ class MainWindow(QMainWindow):
         """A recording left in the Cofre goes where the last meeting with the same title is filed."""
         try:
             meeting = self.store.get_meeting(meeting_id)
-            if meeting is None or meeting["organization_id"]:
+            if meeting is None or meeting["organization_id"] or meeting_id == self._keep_place:
                 return  # a place chosen by hand is never changed
             filing = previous_filing(self.store, str(meeting["title"]), exclude=meeting_id)
             if filing is None:

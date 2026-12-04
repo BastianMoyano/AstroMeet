@@ -14,6 +14,7 @@ from teams_lite.tasks import (
     load_done,
     overdue_tasks,
     parse_tasks,
+    place_recap,
     set_done,
     set_description,
     set_owner,
@@ -203,6 +204,33 @@ class TaskStatusTests(unittest.TestCase):
         self.assertEqual('La última Daily Zenith no dejó tareas pendientes. Últimas decisiones: Migrar en enero.',
                          meeting_recap(self.store, 'Daily Zenith', today))
 
+
+    def test_recap_of_a_place_says_its_pending_tasks_and_latest_decisions(self):
+        cermaq = self.store.create_organization('Cermaq')
+        water = self.store.create_project(cermaq, 'Agua')
+        table = '## Tareas\n| Tarea | Responsable | Fecha |\n|---|---|---|\n'
+        old = self._meeting('Kickoff', '## Decisiones\n- Medir cada semana\n' + table
+                            + '| Instalar sensores | Ana | 01/12/2026 |\n| Enviar el acta | Ana | Realizado |\n',
+                            organization_id=cermaq, project_id=water)
+        self._started(old, '2026-11-20T15:00:00+00:00')
+        last = self._meeting('Seguimiento', '## Decisiones\n- Usar **Azure**\n- Migrar en enero\n- Contratar QA\n'
+                             + table + '| Revisar informe | Luis | 15/12/2026 |\n',
+                             organization_id=cermaq, project_id=water)
+        self._started(last, '2026-12-01T15:00:00+00:00')
+        self._meeting('Otra', table + '| Ajena | Bea | 01/12/2026 |\n', organization_id=cermaq)  # not in Agua
+        today = date(2026, 12, 9)
+        self.assertEqual('En Cermaq › Agua hay 2 tareas pendientes, 1 vencida. Últimas decisiones: Usar Azure; '
+                         'Migrar en enero; Contratar QA y 1 más.',
+                         place_recap(self.store, cermaq, water, 'Cermaq › Agua', today))
+        self.assertEqual('En Cermaq hay 3 tareas pendientes, 2 vencidas. Últimas decisiones: Usar Azure; '
+                         'Migrar en enero; Contratar QA y 1 más.',
+                         place_recap(self.store, cermaq, None, 'Cermaq', today))  # the whole organization
+        set_done(self.store.root / old, task_key('Instalar sensores', 'Ana'), True)
+        set_done(self.store.root / last, task_key('Revisar informe', 'Luis'), True)
+        (self.store.root / last / 'minutes.md').write_text(table + '| Revisar informe | Luis | 15/12/2026 |\n',
+                                                           encoding='utf-8')
+        self.assertEqual('En Cermaq › Agua no hay tareas pendientes. Últimas decisiones: Medir cada semana.',
+                         place_recap(self.store, cermaq, water, 'Cermaq › Agua', today))
 
     def test_a_task_keeps_its_board_column(self):
         meeting = self._meeting('Daily', '## Tareas\n| Tarea | Responsable | Fecha |\n|---|---|---|\n'
