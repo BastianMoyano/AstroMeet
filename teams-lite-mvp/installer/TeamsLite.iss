@@ -1,4 +1,4 @@
-; AstroMeet Windows installer (Inno Setup 6.5+).
+; Zenith Meet Windows installer (Inno Setup 6.5+).
 ; Build with build_windows.ps1 -Installer, which passes AppVersion and SourceDir.
 ; Per-user install: no admin rights. Meetings and models live in %LOCALAPPDATA%\TeamsLite,
 ; outside OneDrive and outside the program folder, so upgrades never touch them.
@@ -19,9 +19,9 @@
 
 [Setup]
 AppId={{6F1D2C3B-8E4A-4B7D-9C21-5A7E3F0B9D42}
-AppName=AstroMeet
+AppName=Zenith Meet
 AppVersion={#AppVersion}
-AppVerName=AstroMeet {#AppVersion}
+AppVerName=Zenith Meet {#AppVersion}
 DefaultDirName={localappdata}\Programs\TeamsLite
 DisableDirPage=yes
 DisableProgramGroupPage=yes
@@ -36,8 +36,8 @@ WizardStyle=modern
 ; Room for the component list under the download progress.
 WizardSizePercent=120
 UninstallDisplayIcon={app}\TeamsLite.exe
-UninstallDisplayName=AstroMeet
-; An update started from the app reopens AstroMeet itself (/RELAUNCH=1); Restart Manager must not open a second one.
+UninstallDisplayName=Zenith Meet
+; An update started from the app reopens Zenith Meet itself (/RELAUNCH=1); Restart Manager must not open a second one.
 RestartApplications=no
 ; The Parakeet model (~2.4 GB) and Tesseract OCR are downloaded during installation.
 ExtraDiskSpaceRequired=2700000000
@@ -52,17 +52,20 @@ Name: "tesseract"; Description: "Instalar Tesseract OCR 5.4 para leer los nombre
 [InstallDelete]
 ; Drop libraries of the previous version before copying the new bundle.
 Type: filesandordirs; Name: "{app}\_internal"
+; Before 0.18.0 the product was AstroMeet: drop its shortcuts, the ones below replace them.
+Type: files; Name: "{autoprograms}\AstroMeet.lnk"
+Type: files; Name: "{autodesktop}\AstroMeet.lnk"
 
 [Files]
 Source: "{#SourceDir}\*"; Excludes: "config.json"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\AstroMeet"; Filename: "{app}\TeamsLite.exe"; WorkingDir: "{app}"
-Name: "{autodesktop}\AstroMeet"; Filename: "{app}\TeamsLite.exe"; Tasks: desktopicon; WorkingDir: "{app}"
+Name: "{autoprograms}\Zenith Meet"; Filename: "{app}\TeamsLite.exe"; WorkingDir: "{app}"
+Name: "{autodesktop}\Zenith Meet"; Filename: "{app}\TeamsLite.exe"; Tasks: desktopicon; WorkingDir: "{app}"
 
 [Run]
-Filename: "{app}\TeamsLite.exe"; Description: "Abrir AstroMeet"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
-; "Reiniciar y actualizar" in the app runs this installer with /VERYSILENT /RELAUNCH=1: open AstroMeet again.
+Filename: "{app}\TeamsLite.exe"; Description: "Abrir Zenith Meet"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
+; "Reiniciar y actualizar" in the app runs this installer with /VERYSILENT /RELAUNCH=1: open Zenith Meet again.
 Filename: "{app}\TeamsLite.exe"; WorkingDir: "{app}"; Flags: nowait; Check: RelaunchRequested
 
 [UninstallDelete]
@@ -252,7 +255,7 @@ begin
 
   DownloadPage := CreateDownloadPage(
     'Instalando componentes',
-    'AstroMeet descarga lo que necesita para transcribir y leer asistentes. Solo la primera vez.',
+    'Zenith Meet descarga lo que necesita para transcribir y leer asistentes. Solo la primera vez.',
     @OnDownloadProgress);
   DownloadPage.ShowBaseNameInsteadOfUrl := True;
 
@@ -321,7 +324,7 @@ begin
   except
     Log('Tesseract download failed: ' + GetExceptionMessage);
     EndComponent;
-    // Stopping this optional download skips only Tesseract; AstroMeet still installs.
+    // Stopping this optional download skips only Tesseract; Zenith Meet still installs.
     if DownloadPage.AbortedByUser then
       SetStatus(TesseractStatus, 'Omitido: descarga detenida (puedes instalarlo después)', clMaroon)
     else
@@ -398,7 +401,7 @@ begin
           SetStatus(TesseractStatus, 'Omitido: error inesperado (puedes instalarlo después)', clMaroon);
         end;
       TotalBar.Position := TotalBar.Max;
-      DownloadPage.SetText('Componentes listos.', 'A continuación se instala AstroMeet.');
+      DownloadPage.SetText('Componentes listos.', 'A continuación se instala Zenith Meet.');
       if not WizardSilent then
         Sleep(1500); // let the user see the final state of every component
     except

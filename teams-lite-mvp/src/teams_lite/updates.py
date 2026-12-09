@@ -115,7 +115,7 @@ def download_update(
     """
     url, expected = info.installer_url or "", (info.installer_sha256 or "").lower()
     if not url.startswith(DOWNLOAD_PREFIX) or "/../" in url:
-        raise UpdateError("La actualización no viene del repositorio de AstroMeet; descárgala desde la página.")
+        raise UpdateError("La actualización no viene del repositorio de Zenith Meet; descárgala desde la página.")
     if not _SHA256.fullmatch(expected):
         raise UpdateError("GitHub no publicó la huella del instalador; descárgalo desde la página.")
     folder = Path(folder)
@@ -153,12 +153,12 @@ def installer_command(installer: Path, log: Path, *, relaunch: bool) -> list[str
     command = [str(installer), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS",
                "/MERGETASKS=!tesseract", f"/LOG={log}"]
     if relaunch:
-        command.append("/RELAUNCH=1")  # read by the installer's [Run] entry to open AstroMeet again
+        command.append("/RELAUNCH=1")  # read by the installer's [Run] entry to open Zenith Meet again
     return command
 
 
 def start_installer(command: list[str], *, popen: Callable[..., object] = subprocess.Popen) -> None:
-    """Start the installer on its own, so it keeps running after AstroMeet closes."""
+    """Start the installer on its own, so it keeps running after Zenith Meet closes."""
     flags = 0
     if sys.platform == "win32":
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP

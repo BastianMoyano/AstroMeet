@@ -15,8 +15,8 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QStackedWidget, QVBox
 ROOM_DIR = Path(__file__).resolve().parent / "assets" / "room"
 
 ROOM_COLORS = {
-    "floor": "#0E0F3A",
-    "floor_glow": "#5B2BB8",
+    "floor": "#161E16",
+    "floor_glow": "#3EA53E",
     "gold": "#F7C948",
 }
 
@@ -32,7 +32,7 @@ SECTIONS = {
                      "Organiza tus reuniones por organización y proyecto, y mantén todo en orden."),
     # Equipo and Respaldos also reuse the planning room's art.
     "Equipo": ("organizacion", "La sala del equipo",
-               "Comparte tareas con tus compañeros que también usan AstroMeet, en una carpeta sincronizada."),
+               "Comparte tareas con tus compañeros que también usan Zenith Meet, en una carpeta sincronizada."),
     "Respaldos": ("organizacion", "La bóveda de Astro",
                   "Copia tus reuniones cada día a otra carpeta y recupéralas en un PC nuevo."),
     "Mascota": ("mascota", "La habitación de Astro", "Configura cómo te acompaña Astro durante tus reuniones."),

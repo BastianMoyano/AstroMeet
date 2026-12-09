@@ -1,8 +1,8 @@
-"""Team tasks: colleagues who also use AstroMeet see and mark the tasks they own, through a shared folder.
+"""Team tasks: colleagues who also use Zenith Meet see and mark the tasks they own, through a shared folder.
 
 Each install writes only its own file, `<folder>/astromeet-equipo/<member id>.json`, and reads everyone
 else's. A file holds the person's name, the tasks of the organizations they share and the changes they made
-to colleagues' tasks. The owner's AstroMeet applies those changes to its own tasks; the latest change wins.
+to colleagues' tasks. The owner's Zenith Meet applies those changes to its own tasks; the latest change wins.
 
 Only a task's owner can change it, and only its column and solution: a change counts when the file it comes
 from belongs to the person the task names, matched like people are (`person_key`).
@@ -197,7 +197,7 @@ def _snapshots(store: Storage, settings: TeamSettings, now: datetime) -> list[di
 
     A task keeps that time until its column or solution change. When they changed because a colleague's change
     was applied, it is the time of the colleague's change, so a newer one they made meanwhile still wins;
-    otherwise it is when this install first saw the change (`now`, checked every minute while AstroMeet is
+    otherwise it is when this install first saw the change (`now`, checked every minute while Zenith Meet is
     open). `settings.published` keeps the result.
     """
     names = {organization["id"]: organization["name"] for organization in store.list_organizations()}

@@ -2,7 +2,7 @@
 
 The backup holds a consistent snapshot of the database and every file of the data folder except
 audio, derived chat copies and downloaded updates: about the size of the minutes, transcripts,
-tasks and screenshots. Restoring is only offered to an AstroMeet without meetings (a new PC), so it
+tasks and screenshots. Restoring is only offered to an Zenith Meet without meetings (a new PC), so it
 never overwrites anything; restored meetings have no audio, as after "Liberar espacio".
 """
 from __future__ import annotations
@@ -90,7 +90,7 @@ def backup_due(settings: BackupSettings, now: datetime) -> bool:
 def _apart(data_root: Path, folder: Path) -> None:
     data_root, folder = data_root.resolve(), folder.resolve()
     if folder == data_root or folder.is_relative_to(data_root) or data_root.is_relative_to(folder):
-        raise BackupError("La carpeta del respaldo no puede estar dentro de los datos de AstroMeet, ni contenerlos.")
+        raise BackupError("La carpeta del respaldo no puede estar dentro de los datos de Zenith Meet, ni contenerlos.")
 
 
 def _backed_up(relative: Path) -> bool:
@@ -135,11 +135,11 @@ def _check_not_replacing(data_root: Path, folder: Path, install_id: str | None) 
     if not (folder / DATABASE).is_file() or not _meeting_count(folder / DATABASE):
         return
     if not _meeting_count(data_root / DATABASE):
-        raise BackupError("Este AstroMeet todavía no tiene reuniones y esa carpeta tiene un respaldo: "
+        raise BackupError("Este Zenith Meet todavía no tiene reuniones y esa carpeta tiene un respaldo: "
                           "restáuralo primero, o elige otra carpeta.")
     owner = _owner(folder)
     if install_id and owner and owner != install_id:
-        raise BackupError("Esa carpeta tiene el respaldo de otro AstroMeet; elige otra carpeta para no reemplazarlo.")
+        raise BackupError("Esa carpeta tiene el respaldo de otro Zenith Meet; elige otra carpeta para no reemplazarlo.")
 
 
 def run_backup(data_root: str | Path, folder: str | Path, *, install_id: str | None = None) -> BackupResult:
@@ -156,7 +156,7 @@ def run_backup(data_root: str | Path, folder: str | Path, *, install_id: str | N
         snapshot = folder / (DATABASE + ".part")
         # closing(): a sqlite3 "with" only commits; Windows keeps an open file locked.
         with closing(sqlite3.connect(data_root / DATABASE)) as source, closing(sqlite3.connect(snapshot)) as copy:
-            source.backup(copy)  # consistent even while AstroMeet writes to it
+            source.backup(copy)  # consistent even while Zenith Meet writes to it
         os.replace(snapshot, folder / DATABASE)
         copied, files = 1, 1
         for path in sorted(data_root.rglob("*")):
@@ -179,17 +179,17 @@ def run_backup(data_root: str | Path, folder: str | Path, *, install_id: str | N
 
 
 def restore_backup(folder: str | Path, data_root: str | Path, *, install_id: str | None = None) -> int:
-    """Bring a backup into an AstroMeet without meetings; returns how many meetings came back.
+    """Bring a backup into an Zenith Meet without meetings; returns how many meetings came back.
 
     This install's own settings (backup.json) are kept, and the folder becomes its backup.
     """
     folder, data_root = Path(folder), Path(data_root)
     if not (folder / DATABASE).is_file():
-        raise BackupError("Esa carpeta no tiene un respaldo de AstroMeet.")
+        raise BackupError("Esa carpeta no tiene un respaldo de Zenith Meet.")
     _apart(data_root, folder)
     store = Storage(data_root)
     if store.list_meetings() or store.list_organizations():
-        raise BackupError("Solo se restaura en un AstroMeet sin reuniones ni organizaciones, para no reemplazar nada.")
+        raise BackupError("Solo se restaura en un Zenith Meet sin reuniones ni organizaciones, para no reemplazar nada.")
     try:
         for path in sorted(folder.rglob("*")):
             relative = path.relative_to(folder)

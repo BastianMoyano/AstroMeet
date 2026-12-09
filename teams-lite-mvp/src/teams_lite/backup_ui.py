@@ -83,7 +83,7 @@ class BackupCard(QFrame):
         self.now_button = QPushButton("Respaldar ahora")
         self.restore_button = QPushButton("Restaurar desde el respaldo…")
         self.restore_button.setObjectName("ghostButton")
-        self.restore_button.setToolTip("Solo en un AstroMeet sin reuniones, como una PC nueva: nunca reemplaza nada")
+        self.restore_button.setToolTip("Solo en un Zenith Meet sin reuniones, como una PC nueva: nunca reemplaza nada")
         buttons.addWidget(self.now_button)
         buttons.addWidget(self.restore_button)
         layout.addLayout(buttons)
@@ -172,7 +172,7 @@ class BackupCard(QFrame):
     def _confirm_restore(self) -> bool:
         answer = QMessageBox.question(
             self, "Restaurar respaldo",
-            f"Se copiarán las reuniones de {self.settings.folder} a este AstroMeet, sin su audio. ¿Continuar?")
+            f"Se copiarán las reuniones de {self.settings.folder} a este Zenith Meet, sin su audio. ¿Continuar?")
         return answer == QMessageBox.StandardButton.Yes
 
     def restore(self) -> None:

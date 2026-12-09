@@ -27,7 +27,7 @@ class PackagingTests(unittest.TestCase):
         for name in names:
             self.assertTrue((room / name).is_file(), name)
 
-    def test_bundle_ships_the_astromeet_visible_brand(self):
+    def test_bundle_ships_the_zenith_meet_visible_brand(self):
         assets = ROOT / "src" / "teams_lite" / "assets" / "branding"
         self.assertTrue((assets / "astromeet-icon.png").is_file())
         self.assertTrue((assets / "astromeet.ico").is_file())
@@ -35,9 +35,9 @@ class PackagingTests(unittest.TestCase):
         self.assertIn('icon=str(root / "src" / "teams_lite" / "assets" / "branding" / "astromeet.ico")', spec)
         self.assertIn('name="TeamsLite"', spec)  # compatibility identifier stays unchanged
 
-    def test_readme_presents_the_astromeet_identity(self):
+    def test_readme_presents_the_zenith_meet_identity(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertIn("![AstroMeet — Tu compañero inteligente de reuniones](docs/images/astromeet-overview.png)", readme)
+        self.assertIn("![Zenith Meet — Tu compañero inteligente de reuniones](docs/images/astromeet-overview.png)", readme)
         self.assertIn("Cada reunión tiene una historia. Astro la recuerda.", readme)
         self.assertIn("Grabación · Capturas · Transcripción · Minutas", readme)
         self.assertTrue((ROOT / "docs" / "images" / "astromeet-overview.png").is_file())
@@ -93,12 +93,18 @@ class InstallerTests(unittest.TestCase):
         self.assertRegex(self.script, r'Source: "\{#SourceDir\}\\\*"; Excludes: "config\.json"')
 
     def test_creates_a_desktop_shortcut(self):
-        self.assertRegex(self.script, r'(?m)^Name: "\{autodesktop\}\\AstroMeet"; Filename: "\{app\}\\TeamsLite\.exe"; Tasks: desktopicon')
+        self.assertRegex(self.script, r'(?m)^Name: "\{autodesktop\}\\Zenith Meet"; Filename: "\{app\}\\TeamsLite\.exe"; Tasks: desktopicon')
 
-    def test_uses_astromeet_as_the_visible_product_name_only(self):
-        self.assertRegex(self.script, r"(?m)^AppName=AstroMeet$")
-        self.assertRegex(self.script, r"(?m)^AppVerName=AstroMeet \{#AppVersion\}$")
-        self.assertRegex(self.script, r"(?m)^UninstallDisplayName=AstroMeet$")
+    def test_an_update_removes_the_shortcuts_named_astromeet(self):
+        # Before 0.18.0 the product was AstroMeet: its shortcuts would stay next to the new ones.
+        install_delete = re.search(r"(?ms)^\[InstallDelete\]$(?P<body>.*?)^\[", self.script)["body"]
+        self.assertIn(r'Type: files; Name: "{autoprograms}\AstroMeet.lnk"', install_delete)
+        self.assertIn(r'Type: files; Name: "{autodesktop}\AstroMeet.lnk"', install_delete)
+
+    def test_uses_zenith_meet_as_the_visible_product_name_only(self):
+        self.assertRegex(self.script, r"(?m)^AppName=Zenith Meet$")
+        self.assertRegex(self.script, r"(?m)^AppVerName=Zenith Meet \{#AppVersion\}$")
+        self.assertRegex(self.script, r"(?m)^UninstallDisplayName=Zenith Meet$")
         self.assertIn(r"DefaultDirName={localappdata}\Programs\TeamsLite", self.script)
         self.assertIn(r'Filename: "{app}\TeamsLite.exe"', self.script)
 

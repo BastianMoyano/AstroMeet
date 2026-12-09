@@ -25,7 +25,7 @@ class ActiveCallAppsTests(unittest.TestCase):
             TEAMS,
             ('C:#Program Files#Google#Chrome#Application#chrome.exe', 100, 200),  # released the microphone
             ('C:#Program Files#obs-studio#bin#64bit#obs64.exe', 100, 0),  # not a call app
-            ('C:#Python313#python.exe', 100, 0),  # AstroMeet itself while it records
+            ('C:#Python313#python.exe', 100, 0),  # Zenith Meet itself while it records
             ('C:#Program Files#Microsoft#Edge#Application#msedge.exe', 0, 0),  # never used it
         ]
         self.assertEqual(['Teams', 'Zoom'], active_call_apps(entries))  # apps before browsers, Teams first

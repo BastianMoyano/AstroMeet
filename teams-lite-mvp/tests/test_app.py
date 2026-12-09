@@ -34,7 +34,7 @@ _MICROPHONE_SESSIONS = mock.patch('teams_lite.app.microphone_sessions', return_v
 
 def setUpModule():
     # A Teams meeting open on the machine running the tests must never rename their recordings,
-    # and a call in progress there must never make AstroMeet ask about it.
+    # and a call in progress there must never make Zenith Meet ask about it.
     _TEAMS_TITLE.start()
     _MICROPHONE_SESSIONS.start()
 
@@ -56,14 +56,14 @@ class AppTests(unittest.TestCase):
             try:
                 window.show()
                 self.application.processEvents()
-                self.assertEqual(COLORS['accent'], '#3EE6CF')  # the redesign's teal
+                self.assertEqual(COLORS['accent'], '#44B244')  # Zenith's brand green
                 self.assertIn(COLORS['accent'], APP_STYLESHEET)
-                self.assertEqual(window.windowTitle(), 'AstroMeet')
+                self.assertEqual(window.windowTitle(), 'Zenith Meet')
                 self.assertFalse(window.windowIcon().isNull())
-                self.assertEqual(window.brand_title.text(), 'AstroMeet')
+                self.assertEqual(window.brand_title.text(), 'Zenith Meet')
                 self.assertEqual(window.brand_tagline.text(), 'Tu compañero inteligente de reuniones')
-                self.assertEqual(window.mascot.windowTitle(), 'AstroMeet · Astro')
-                self.assertIn('abrir AstroMeet', window.mascot.sprite.toolTip())
+                self.assertEqual(window.mascot.windowTitle(), 'Zenith Meet · Astro')
+                self.assertIn('abrir Zenith Meet', window.mascot.sprite.toolTip())
                 self.assertEqual(
                     [window.side_nav.item(index).text() for index in range(window.side_nav.count())],
                     ['Grabar', 'Biblioteca', 'Tareas', 'Configuración'],
@@ -2096,7 +2096,7 @@ class UpdateBannerUiTests(unittest.TestCase):
             try:
                 window.show_whats_new_if_updated()
                 dialog = window._notes_dialog
-                self.assertEqual(f'Novedades de AstroMeet {__version__}', dialog.windowTitle())
+                self.assertEqual(f'Novedades de Zenith Meet {__version__}', dialog.windowTitle())
                 self.assertIn('Tareas por responsable', dialog.findChild(QTextBrowser).toPlainText())
                 dialog.close()
                 window._notes_dialog = None
@@ -2752,7 +2752,7 @@ class RoomRedesignTests(unittest.TestCase):
             'Organización': ('La sala de planificación',
                              'Organiza tus reuniones por organización y proyecto, y mantén todo en orden.'),
             'Equipo': ('La sala del equipo',
-                       'Comparte tareas con tus compañeros que también usan AstroMeet, en una carpeta sincronizada.'),
+                       'Comparte tareas con tus compañeros que también usan Zenith Meet, en una carpeta sincronizada.'),
             'Respaldos': ('La bóveda de Astro',
                           'Copia tus reuniones cada día a otra carpeta y recupéralas en un PC nuevo.'),
             'Mascota': ('La habitación de Astro', 'Configura cómo te acompaña Astro durante tus reuniones.'),
@@ -3580,7 +3580,7 @@ class BackupCardUiTests(_DataDirUiCase):
         meeting = storage.create_meeting('Daily')
         storage.finish_meeting(meeting)
         run_backup(self.other, self.out)
-        window = self._window()  # a new, empty AstroMeet
+        window = self._window()  # a new, empty Zenith Meet
         try:
             card = self._card(window, self.out)
             self.assertTrue(card.restore_button.isEnabled())
@@ -4648,7 +4648,7 @@ class TasksSectionUiTests(_DataDirUiCase):
 
 
 class TeamTasksUiTests(_DataDirUiCase):
-    """Bastián's AstroMeet (self.other) shares Zenith through a folder (self.out); this window is Ana's."""
+    """Bastián's Zenith Meet (self.other) shares Zenith through a folder (self.out); this window is Ana's."""
 
     def setUp(self):
         super().setUp()

@@ -97,7 +97,7 @@ class _CountDelegate(QStyledItemDelegate):
         if count is None:
             return
         painter.save()
-        painter.setPen(QColor("#A9AFD6"))
+        painter.setPen(QColor("#B8C7B8"))
         painter.drawText(option.rect.adjusted(0, 0, -12, 0),
                          Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, _count_label(int(count)))
         painter.restore()
@@ -197,7 +197,7 @@ class PreviewPage(QWidget):
         header.addWidget(self.move_button)
         self.import_button = QPushButton("Importar…")
         self.import_button.setObjectName("outlineButton")
-        self.import_button.setToolTip("Importa un paquete .zip de reunión exportado desde otro AstroMeet")
+        self.import_button.setToolTip("Importa un paquete .zip de reunión exportado desde otro Zenith Meet")
         header.addWidget(self.import_button)
         layout.addLayout(header)
         self.breadcrumb_bar = QHBoxLayout()
@@ -657,7 +657,7 @@ class AdminPage(QWidget):
         row.setSpacing(14)
         self.stat_labels: list[QLabel] = []
         self.stat_icons: list[QLabel] = []
-        for index, (icon, color) in enumerate((("folder", None), ("layers", "#3EE6CF"), ("calendar", None),
+        for index, (icon, color) in enumerate((("folder", None), ("layers", "#44B244"), ("calendar", None),
                                                ("archive", "#F7C948"))):
             if index:
                 divider = QFrame()

@@ -135,7 +135,7 @@ class PublishTests(TeamCase):
 
 
 class _Colleagues(TeamCase):
-    """Bastián shares Zenith; Ana's AstroMeet, with its own data folder, sees and marks her tasks."""
+    """Bastián shares Zenith; Ana's Zenith Meet, with its own data folder, sees and marks her tasks."""
 
     def setUp(self):
         super().setUp()

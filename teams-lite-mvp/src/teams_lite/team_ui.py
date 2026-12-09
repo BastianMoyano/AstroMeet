@@ -32,12 +32,12 @@ from .team import (
 )
 
 NO_FOLDER_TEXT = "Sin carpeta: elige una para compartir tareas con tu equipo."
-NO_NAME_TEXT = ("Escribe «Tu nombre en la transcripción» en Grabar: así sabe AstroMeet qué tareas del equipo son "
+NO_NAME_TEXT = ("Escribe «Tu nombre en la transcripción» en Grabar: así sabe Zenith Meet qué tareas del equipo son "
                 "tuyas.")
 
 
 def _member_text(member: dict) -> str:
-    """A colleague and when their AstroMeet last wrote its file, e.g. "Ana (03/12 10:00)"."""
+    """A colleague and when their Zenith Meet last wrote its file, e.g. "Ana (03/12 10:00)"."""
     try:
         when = datetime.fromisoformat(member["updated"]).astimezone()
     except (ValueError, OverflowError, OSError):
@@ -64,8 +64,8 @@ class TeamCard(QFrame):
         title = QLabel("Equipo")
         title.setObjectName("sectionTitle")
         layout.addWidget(title)
-        self.hint = QLabel("Si tus compañeros también usan AstroMeet, elijan la misma carpeta compartida y "
-                           "sincronizada, como una de SharePoint o OneDrive. Cada AstroMeet escribe solo su propio "
+        self.hint = QLabel("Si tus compañeros también usan Zenith Meet, elijan la misma carpeta compartida y "
+                           "sincronizada, como una de SharePoint o OneDrive. Cada Zenith Meet escribe solo su propio "
                            "archivo ahí y lee los de los demás: cada uno ve en Tareas las tareas que le dan las "
                            "minutas compartidas, y puede marcarlas hechas, moverlas y escribir la solución. En "
                            "OneDrive, haz clic derecho en la carpeta y elige «Mantener siempre en este dispositivo», "

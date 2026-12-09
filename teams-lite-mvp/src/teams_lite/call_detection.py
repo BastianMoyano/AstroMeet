@@ -1,4 +1,4 @@
-"""Notice when a call starts, so AstroMeet can ask whether to record it.
+"""Notice when a call starts, so Zenith Meet can ask whether to record it.
 
 Windows records, per app, when it last started and stopped using the microphone (Settings > Privacy >
 Microphone shows the same data). An app is using it right now when its stop time is 0. Recent Windows 11
@@ -218,7 +218,7 @@ def call_prompt(app: str) -> str:
 class CallWatcher:
     """Decides when to ask: once per call, after the microphone has been in use for a while.
 
-    A short use (a device test, a voice message) never asks; while AstroMeet records, it never asks,
+    A short use (a device test, a voice message) never asks; while Zenith Meet records, it never asks,
     nor later in that same call.
     """
 

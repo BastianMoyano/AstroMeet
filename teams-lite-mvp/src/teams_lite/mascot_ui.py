@@ -44,7 +44,7 @@ class MascotWidget(QWidget):
     """Astro floats over Teams: its look follows the app's real state.
 
     A click unfolds its actions around it (Grabar/Detener on the left, Capturar on the right, OCR
-    below) without moving Astro; a double click opens AstroMeet; a drag moves it. Its settings live
+    below) without moving Astro; a double click opens Zenith Meet; a drag moves it. Its settings live
     in the Mascota section, not on Astro.
     """
 
@@ -59,7 +59,7 @@ class MascotWidget(QWidget):
         super().__init__(parent, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
                          | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowDoesNotAcceptFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setWindowTitle("AstroMeet · Astro")
+        self.setWindowTitle("Zenith Meet · Astro")
         self.machine = machine
         self._animations: dict[AstroState, Animation] = {}
         self._scale = 3
@@ -84,7 +84,7 @@ class MascotWidget(QWidget):
         self.bubble.hide()
         layout.addWidget(self.bubble, 0, 0, 1, 3, Qt.AlignmentFlag.AlignHCenter)
         self.sprite = QLabel()
-        self.sprite.setToolTip("Astro · clic: acciones · doble clic: abrir AstroMeet · arrastrar: mover")
+        self.sprite.setToolTip("Astro · clic: acciones · doble clic: abrir Zenith Meet · arrastrar: mover")
         self.sprite.setCursor(Qt.CursorShape.PointingHandCursor)
         layout.addWidget(self.sprite, 1, 1, Qt.AlignmentFlag.AlignCenter)
         self.timer_label = QLabel()
@@ -278,7 +278,7 @@ class MascotWidget(QWidget):
         self._poll.stop()
         self.frame_timer.stop()
 
-    # Click: actions · double click: AstroMeet · drag: move (MOVING while dragged) -------------
+    # Click: actions · double click: Zenith Meet · drag: move (MOVING while dragged) -------------
     def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt API
         if event.button() == Qt.MouseButton.LeftButton:
             self._press = event.globalPosition().toPoint()
@@ -517,7 +517,7 @@ class MascotSettingsPage(QWidget):
         self.tip_text.setWordWrap(True)
         self.tip_text.setToolTip(
             "Grabar o Detener salen a la izquierda (al instante, con los valores de esta sección), Capturar a la "
-            "derecha y OCR abajo. Doble clic abre AstroMeet."
+            "derecha y OCR abajo. Doble clic abre Zenith Meet."
         )
         tip_layout.addWidget(self.tip_text, 1)
         right.addWidget(tip)

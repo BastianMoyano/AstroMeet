@@ -72,7 +72,7 @@ NO_NAME_TEAM_TEXT = ("Para ver las tareas que te dan tus compañeros, escribe «
 TASK_MIME = "application/x-astromeet-task"  # "<meeting id>\x1f<task key>", dragged between columns
 COLUMN_TITLES = {"pending": "Pendientes", "progress": "En progreso", "blocked": "Bloqueadas", "done": "Hechas"}
 STATE_NAMES = {"pending": "Pendiente", "progress": "En progreso", "blocked": "Bloqueada", "done": "Hecha"}
-COLUMN_ICONS = {"pending": ("list", "#B9A4FF"), "progress": ("play", "#7DB7FF"), "blocked": ("alert", "#F87171"),
+COLUMN_ICONS = {"pending": ("list", "#BDE6BD"), "progress": ("play", "#7DB7FF"), "blocked": ("alert", "#F87171"),
                 "done": ("check", "#63D69A")}
 OVERDUE_COLOR = "#F87171"  # the app's danger color
 TEAM_SETTLE_MS = 1_500  # after a change in the team folder, wait this long for OneDrive to finish writing
@@ -125,7 +125,7 @@ def solved_message(tasks: list[MeetingTask], today: date, period: str) -> str:
 
 
 TABLE_HEADER = ("Tarea", "Responsable", "Fecha", "Prioridad", "Estado", "Reunión")
-_CELL = "border:1px solid #8A8FB8;padding:4px 8px;text-align:left"
+_CELL = "border:1px solid #96AC96;padding:4px 8px;text-align:left"
 
 
 def owner_names(tasks: list[MeetingTask]) -> dict[str, str]:
@@ -208,12 +208,12 @@ def _count(number: int, singular: str, plural: str) -> str:
     return f"{number} {singular if number == 1 else plural}"
 
 
-def _icon(name: str, color: str = "#A9AFD6", size: int = 14) -> QPixmap:
+def _icon(name: str, color: str = "#B8C7B8", size: int = 14) -> QPixmap:
     from .app import _render_svg  # late: app imports this module
     return _render_svg(name, color, size)
 
 
-def _icon_label(name: str, color: str = "#A9AFD6", size: int = 14) -> QLabel:
+def _icon_label(name: str, color: str = "#B8C7B8", size: int = 14) -> QLabel:
     label = QLabel()
     label.setPixmap(_icon(name, color, size))
     label.setFixedWidth(size + 4)
@@ -591,7 +591,7 @@ class DetailPanel(QFrame):
         top.addWidget(self.heading, 1)
         self.close_button = QToolButton()
         self.close_button.setObjectName("panelClose")
-        self.close_button.setIcon(_icon("x", "#CDD2F0", 16))
+        self.close_button.setIcon(_icon("x", "#E5E7EB", 16))
         self.close_button.setToolTip("Cerrar")
         top.addWidget(self.close_button)
         layout.addLayout(top)
@@ -654,10 +654,10 @@ class DetailPanel(QFrame):
         layout.addWidget(scroll, 1)
         self.open_button = QPushButton("Ver minuta")
         self.open_button.setObjectName("primaryButton")
-        self.open_button.setIcon(_icon("book", "#0E0F3A", 16))
+        self.open_button.setIcon(_icon("book", "#161E16", 16))
         self.open_button.setToolTip("Abre la minuta de su reunión en Grabar")
         self.copy_button = QPushButton("Copiar para Teams")
-        self.copy_button.setIcon(_icon("copy", "#CDD2F0", 16))
+        self.copy_button.setIcon(_icon("copy", "#E5E7EB", 16))
         self.copy_button.setToolTip("Copia esta tarea como tabla, para pegarla en un chat de Teams o en una tabla de Loop")
         buttons = QHBoxLayout()
         buttons.addWidget(self.copy_button, 1)
@@ -699,7 +699,7 @@ class DetailPanel(QFrame):
         caption_row = QHBoxLayout()
         caption_row.setSpacing(6)
         if icon:
-            caption_row.addWidget(_icon_label(icon, "#B9A4FF", 16))
+            caption_row.addWidget(_icon_label(icon, "#BDE6BD", 16))
         label = QLabel(caption)
         label.setObjectName("detailCaption")
         caption_row.addWidget(label, 1)
@@ -740,7 +740,7 @@ class DetailPanel(QFrame):
         self._meeting_id = task.meeting_id
         team = bool(task.team_id)
         self.heading.setText(team_caption(task) if team else "Detalle de tarea")
-        self.heading_icon.setPixmap(_icon("network" if team else "list", "#B9A4FF", 18))
+        self.heading_icon.setPixmap(_icon("network" if team else "list", "#BDE6BD", 18))
         self.owner_combo.setEnabled(not team)  # a colleague's task: only its column and solution are hers to change
         self.priority_combo.setEnabled(not team)
         self.description_input.setReadOnly(team)
@@ -763,7 +763,7 @@ class DetailPanel(QFrame):
         self._task_id = None
         self._meeting_id = decision.meeting_id
         self.heading.setText("Detalle de decisión")
-        self.heading_icon.setPixmap(_icon("flag", "#B9A4FF", 18))
+        self.heading_icon.setPixmap(_icon("flag", "#BDE6BD", 18))
         self.title.setText(decision.text)
         self.state_pill.setText("Acuerdo")
         self.state_pill.setProperty("state", "decision")
@@ -987,21 +987,21 @@ class TasksPage(QWidget):
                              (self.decisions_button, "flag")):
             button.setCheckable(True)
             button.setObjectName("ghostButton")
-            button.setIcon(_icon(icon, "#CDD2F0", 16))
+            button.setIcon(_icon(icon, "#E5E7EB", 16))
             self._views.addButton(button)
             row.addWidget(button)
         self.tasks_button.setChecked(True)
         row.addStretch(1)
         self.export_button = QPushButton("Exportar…")
-        self.export_button.setIcon(_icon("download", "#CDD2F0", 16))
+        self.export_button.setIcon(_icon("download", "#E5E7EB", 16))
         self.export_button.setToolTip("Guarda las tareas y decisiones de este filtro en un archivo para Excel (CSV)")
         row.addWidget(self.export_button)
         self.copy_button = QPushButton("Copiar para Teams")
-        self.copy_button.setIcon(_icon("copy", "#CDD2F0", 16))
+        self.copy_button.setIcon(_icon("copy", "#E5E7EB", 16))
         self.copy_button.setToolTip("Copia las tareas pendientes de este filtro como tabla, para pegarlas en un chat de Teams o en una tabla de Loop")
         row.addWidget(self.copy_button)
         self.copy_solved_button = QPushButton("Copiar resueltas")
-        self.copy_solved_button.setIcon(_icon("check", "#CDD2F0", 16))
+        self.copy_solved_button.setIcon(_icon("check", "#E5E7EB", 16))
         self.copy_solved_button.setToolTip(
             "Copia las tareas que muestra Hechas, con su solución, para pegarlas en un chat")
         row.addWidget(self.copy_solved_button)
@@ -1076,7 +1076,7 @@ class TasksPage(QWidget):
         filters.addStretch(1)
         self.add_button = QPushButton("Añadir tarea")
         self.add_button.setObjectName("primaryButton")
-        self.add_button.setIcon(_icon("plus", "#0E0F3A", 16))
+        self.add_button.setIcon(_icon("plus", "#161E16", 16))
         self.add_button.setToolTip("Anota una tarea que surgió fuera de una reunión")
         filters.addWidget(self.add_button)
         self.people_button = QPushButton("Personas…")
