@@ -4687,9 +4687,11 @@ class TasksSectionUiTests(_DataDirUiCase):
         try:
             window._warn_overdue_tasks(date(2026, 12, 4))  # Friday: two due today, one overdue
             self.assertEqual(both, window.status_label.text())
-            self.assertEqual(both, window.mascot.bubble.text())
+            # Geko's bubble is a one-line notice, like "Grabando reunión"; the details stay in the status line.
+            self.assertEqual('2 tareas para hoy · 1 vencida', window.mascot.bubble.text())
             window._warn_overdue_tasks(date(2026, 12, 1))
             self.assertEqual('Hoy vence 1 tarea. Bea tiene 1 para hoy. Está en Tareas.', window.status_label.text())
+            self.assertEqual('1 tarea para hoy', window.mascot.bubble.text())
 
             # Left open overnight: the notice comes again the next morning, once, from 8:00.
             window.status_label.setText('')
@@ -4711,8 +4713,7 @@ class TasksSectionUiTests(_DataDirUiCase):
         try:
             self.assertTrue(window._overdue_timer.isActive())  # shortly after opening, not while it starts
             window._warn_overdue_tasks(date(2026, 12, 2))
-            self.assertEqual('Tienes 1 tarea vencida. Bea tiene 1 vencida. Está en Tareas.',
-                             window.mascot.bubble.text())
+            self.assertEqual('1 tarea vencida', window.mascot.bubble.text())
             self.assertFalse(window.mascot.bubble.isHidden())
             self.assertEqual('Tienes 1 tarea vencida. Bea tiene 1 vencida. Está en Tareas.', window.status_label.text())
 

@@ -1476,6 +1476,18 @@ class MainWindow(QMainWindow):
         self._warn_overdue_tasks(now.date())
 
     @staticmethod
+    def _task_bubble(due: int, overdue: int) -> str:
+        """ "2 tareas para hoy · 1 vencida": one line in Geko's bubble, like "Grabando reunión"; who has
+        them stays in the status line (_task_notice)."""
+        today = "1 tarea para hoy" if due == 1 else f"{due} tareas para hoy"
+        late = "1 vencida" if overdue == 1 else f"{overdue} vencidas"
+        if due and overdue:
+            return f"{today} · {late}"
+        if due:
+            return today
+        return "1 tarea vencida" if overdue == 1 else f"{overdue} tareas vencidas"
+
+    @staticmethod
     def _task_notice(due: int, overdue: int, owners: str = "") -> str | None:
         """ "Hoy vencen 2 tareas y hay 1 vencida. Ana tiene 1 para hoy; […]. Están en Tareas.", for every task,
         whoever it belongs to; `owners` says whose they are (owners_due)."""
@@ -1500,13 +1512,14 @@ class MainWindow(QMainWindow):
         except Exception as exc:  # noqa: BLE001 - a reminder must never break the app
             print(f"Task notice: {exc}", file=sys.stderr)
             return
-        message = self._task_notice(sum(task.due_date == today for task in pending),
-                                    sum(task.is_overdue(today) for task in pending), owners_due(pending, today))
+        due = sum(task.due_date == today for task in pending)
+        overdue = sum(task.is_overdue(today) for task in pending)
+        message = self._task_notice(due, overdue, owners_due(pending, today))
         if message is None:
             return
         self._set_status(message, tone="warning")
         if self.mascot_page.settings().enabled:
-            self._astro_safely(self.mascot.say, message)
+            self._astro_safely(self.mascot.say, self._task_bubble(due, overdue))
 
     def _check_for_call(self) -> None:
         """Ask once whether to record when a call starts, and whether to stop when the recorded call ends."""
