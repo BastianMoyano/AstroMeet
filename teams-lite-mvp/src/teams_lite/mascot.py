@@ -11,9 +11,10 @@ from .storage import Storage
 
 MASCOT_FILE = "mascot.json"
 DEFAULT_TITLE = "Reunión rápida"
-DEFAULT_CHARACTER = "astro"
+DEFAULT_CHARACTER = "geko"
 SCALES = (2, 3, 4, 5)  # whole-number pixel scales keep pixel art sharp
 _CHARACTER = re.compile(r"[\w-]{1,40}")
+MASCOTS_DIR = "mascots"  # the user's own characters: data/mascots/<name>/*.png
 
 
 @dataclass
@@ -26,7 +27,7 @@ class MascotSettings:
     sound: bool = True  # the short confirmation sound of quick captures
     motion: bool = True  # animations; off shows a still frame of each state
     scale: int = 3
-    character: str = DEFAULT_CHARACTER  # folder under data/mascots/
+    character: str = DEFAULT_CHARACTER  # Geko, or a folder under data/mascots/
     ask_on_call: bool = True  # ask whether to record when a call app starts using the microphone
     ask_on_call_end: bool = True  # ask whether to stop when the recorded call lets go of the microphone
     recap_on_call: bool = True  # say what the last meeting with the same Teams title left pending
@@ -58,9 +59,22 @@ def load_mascot_settings(data_root: str | Path) -> MascotSettings:
             setattr(settings, flag, raw[flag])
     if raw.get("scale") in SCALES and not isinstance(raw.get("scale"), bool):
         settings.scale = raw["scale"]
-    if isinstance(raw.get("character"), str) and _CHARACTER.fullmatch(raw["character"]):
+    if isinstance(raw.get("character"), str) and _has_character(data_root, raw["character"]):
         settings.character = raw["character"]
     return settings
+
+
+def _has_character(data_root: str | Path, name: str) -> bool:
+    """Geko always; any other name only while its folder of drawings is there.
+
+    Astro, Aster and Brasa used to ship with the app: settings saved with them now load as Geko.
+    """
+    if name == DEFAULT_CHARACTER:
+        return True
+    if not _CHARACTER.fullmatch(name):
+        return False
+    folder = Path(data_root) / MASCOTS_DIR / name
+    return folder.is_dir() and any(folder.glob("*.png"))
 
 
 def save_mascot_settings(data_root: str | Path, settings: MascotSettings) -> None:

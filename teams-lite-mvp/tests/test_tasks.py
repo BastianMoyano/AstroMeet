@@ -427,7 +427,7 @@ class TaskContextTests(unittest.TestCase):
         return MeetingTask(meeting, 'Daily', text, owner, '', text, fields.pop('done', False), due,
                            fields.pop('estimated', False), **fields)
 
-    def test_astro_sums_up_a_pending_task(self):
+    def test_geko_sums_up_a_pending_task(self):
         task = self._task('Migrar el CRM', 'Ana', date(2026, 12, 1))
         tasks = [task, self._task('Llamar', 'Ana', date(2026, 12, 2)), self._task('Enviar', 'ana', date(2026, 12, 10)),
                  self._task('Revisar', 'Luis', self.TODAY, meeting='m2'),

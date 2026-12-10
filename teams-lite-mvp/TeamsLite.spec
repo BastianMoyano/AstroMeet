@@ -4,7 +4,7 @@ from PyInstaller.utils.hooks import collect_all
 
 
 root = Path(SPECPATH)
-# Built-in mascots (Astro, Aster, Brasa): astro_sprites.py looks for them next to the package.
+# Built-in mascot (Geko, assets/mascots/geko) and artwork: astro_sprites.py looks for them next to the package.
 datas = [(str(root / "src" / "teams_lite" / "assets"), "teams_lite/assets")]
 binaries = []
 hiddenimports = []

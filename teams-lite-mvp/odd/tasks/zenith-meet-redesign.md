@@ -11,7 +11,7 @@ Branch: feat/commercial-redesign from main (6bbf93d). Delivery: one release afte
 - S4 Page headers. Each section header shows a line icon in a glass tile, the title and the description; no gold "✦ … de Astro" subtitle and no space scene. Grabar and Biblioteca show Geko on the right, as in the references.
 - S5 Empty states and library tiles. Line-icon illustrations drawn in code in the accent colors replace the space PNGs (empty_*.png, tile_*.png, tip_bulb.png).
 - S6 Sidebar. Selected nav item is a filled accent pill; Geko (laptop + coffee) sits at the bottom of the sidebar; footer "v<version> · Zenith Meet".
-- S7 Mascot. "geko se llamara la mascota". Geko, from the three transparent PNGs (waving, laptop + coffee, laptop + waving), replaces Astro, Aster and Brasa. The floating mascot keeps its behavior (bubble, Grabar/Capturar/OCR actions, call questions, drag, double click), showing a Geko pose per state with a small state badge (recording dot, check, warning). Size setting keeps its stored values. Assumption: the pixel character picker and custom pixel characters go away, since they belong to the Astro look.
+- S7 Mascot. "geko se llamara la mascota". Geko replaces Astro, Aster and Brasa. The floating mascot keeps its behavior (bubble, Grabar/Capturar/OCR actions, call questions, drag, double click). Revised (L5): Geko ships as pixel-art sprite strips (8 states x 8 frames, 64 px, `assets/mascots/geko/geko_<state>.png`) rendered by the existing strip loader; the strips carry the state badges. Custom characters in data/mascots stay; the "Personaje" picker shows only when there is more than Geko. Old mascot.json with astro/aster/brasa loads as Geko. Size setting keeps its stored values.
 - S8 Texts. Every visible "Astro" becomes "Geko" ("Geko sugiere …", "Que lo diga Geko", "Mostrar a Geko …"); README tagline "Cada reunión tiene una historia. Geko la recuerda."; no visible "AstroMeet" or space wording remains, except the kept identifiers (astromeet-equipo, AstroMeet\Respaldo, releases repo).
 - Non-goals: the "Reunión activa" video-call screen (the app records Teams, it does not run the call), the Configuración profile/Cuenta/Audio/Video/Privacidad mock (features that do not exist).
 
@@ -19,8 +19,8 @@ Branch: feat/commercial-redesign from main (6bbf93d). Delivery: one release afte
 
 - T1 [S1, S6] palette, glass cards, nav pill, sidebar footer — inline — pending
 - T2 [S3, S4, S5] code-drawn background, headers, empty states, tiles — inline — pending
-- T3 [S7] Geko mascot replaces the pixel sprites — inline — pending
-- T4 [S8] texts, README, docs — inline — pending
+- T3 [S7] Geko replaces Astro/Aster/Brasa as the built-in sprite character — delegated (parallel with T1/T2) — done in redesign-geko (commit: see L6); Geko strips pending from the user
+- T4 [S8] texts, README, docs — mascot/Tareas texts, README mascot sections and tagline, docs/geko-sprites.md done in redesign-geko (L6); README line about rooms and room.py texts left to the theme unit
 - T5 full suite, screenshots of each section, release notes — inline — pending
 
 ## Log
@@ -29,3 +29,5 @@ Branch: feat/commercial-redesign from main (6bbf93d). Delivery: one release afte
 - L2 User: "el logo logo usa el actual de zenith" + three transparent Geko PNGs (waving 1254², laptop+coffee 1536×1024, laptop+waving 1536×1024), trimmed to 640px in assets.
 - L3 User: "geko se llamara la mascota".
 - L4 Told the user the "Reunión activa" call controls cannot exist (the app does not run the call); a "Grabando" view in that style was offered, not requested.
+- L5 (2026-12-09) Coordinator: Geko arrives as PIXEL-ART sprite strips (8 states x 8 frames, 64 px, 512x64); keep astro_sprites.py and custom characters, DEFAULT_CHARACTER = geko, drop astro/aster/brasa, hide the picker with Geko alone, old astro/brasa settings fall back to geko; drop the static-PNG pose/badge idea.
+- L6 T3/T4 (mascot part): built-in astro/aster/brasa strips and tip_bulb.png removed; DEFAULT_CHARACTER geko; load_mascot_settings keeps a character only if it is geko or has a user folder; picker hidden with Geko alone and refreshed when the section opens; tip uses a `lightbulb` line icon; visible Astro -> Geko in mascot_ui, tasks_ui, app ("Geko sugiere …", "Zenith Meet · Geko"), README, docs/geko-sprites.md (renamed). RED observed first (11 failures). test_packaging geko strips test stays RED until the 8 geko_<state>.png land.

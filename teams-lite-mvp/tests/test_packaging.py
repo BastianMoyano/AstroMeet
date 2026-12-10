@@ -9,13 +9,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class PackagingTests(unittest.TestCase):
-    def test_bundle_ships_the_built_in_mascots(self):
+    def test_bundle_ships_geko_as_the_only_built_in_mascot(self):
         spec = (ROOT / "TeamsLite.spec").read_text(encoding="utf-8")
         self.assertIn('(str(root / "src" / "teams_lite" / "assets"), "teams_lite/assets")', spec)
-        for character in ("astro", "aster", "brasa"):
-            for state in ("idle", "moving", "recording", "stopping", "capturing", "processing", "success", "error"):
-                self.assertTrue((ROOT / "src" / "teams_lite" / "assets" / "mascots" / character
-                                 / f"{character}_{state}.png").is_file(), (character, state))
+        mascots = ROOT / "src" / "teams_lite" / "assets" / "mascots"
+        self.assertEqual(sorted(entry.name for entry in mascots.iterdir() if entry.is_dir()), ["geko"])
+        for state in ("idle", "moving", "recording", "stopping", "capturing", "processing", "success", "error"):
+            self.assertTrue((mascots / "geko" / f"geko_{state}.png").is_file(), state)
 
     def test_bundle_ships_the_room_art(self):
         room = ROOT / "src" / "teams_lite" / "assets" / "room"  # bundled by the spec's assets folder
@@ -23,7 +23,7 @@ class PackagingTests(unittest.TestCase):
         names += [f"icon_{section}.png" for section in ("grabar", "biblioteca", "organizacion", "mascota")]
         names += ["sidebar_lantern.png", "room_left.png", "room_right.png", "empty_transcript.png",
                   "empty_recordings.png", "empty_library.png", "empty_projects.png", "tile_vault.png",
-                  "tile_folder_planet.png", "tile_folder_star.png", "tip_bulb.png"]
+                  "tile_folder_planet.png", "tile_folder_star.png"]  # the tip uses a line icon
         for name in names:
             self.assertTrue((room / name).is_file(), name)
 
@@ -38,7 +38,8 @@ class PackagingTests(unittest.TestCase):
     def test_readme_presents_the_zenith_meet_identity(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("![Zenith Meet — Tu compañero inteligente de reuniones](docs/images/astromeet-overview.png)", readme)
-        self.assertIn("Cada reunión tiene una historia. Astro la recuerda.", readme)
+        self.assertIn("Cada reunión tiene una historia. Geko la recuerda.", readme)
+        self.assertNotIn("Astro la recuerda", readme)
         self.assertIn("Grabación · Capturas · Transcripción · Minutas", readme)
         self.assertTrue((ROOT / "docs" / "images" / "astromeet-overview.png").is_file())
 
