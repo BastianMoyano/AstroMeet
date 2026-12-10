@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 
 from .chat_ui import ChatPanel
 from .previews import meeting_thumbnail
-from .room import EmptyState, SectionHeader, room_pixmap
+from .room import EmptyState, SectionHeader, line_art
 from .search import MeetingSearch, SearchHit
 from .storage import ANY, Storage
 
@@ -43,7 +43,7 @@ NO_PROJECT_LABEL = "Sin proyecto"
 THUMBNAIL_ROLE = Qt.ItemDataRole.UserRole + 10
 THUMBNAIL_SIZE = QSize(160, 90)
 ADMIN_LIST_MIN_HEIGHT = 300  # Organizaciones and Proyectos never shrink below this: the section scrolls instead
-TILE_ART = {"vault": "tile_vault.png", "folders": ("tile_folder_planet.png", "tile_folder_star.png")}
+TILE_ART = {"vault": "archive", "folders": "folder"}  # line icons drawn in glass circles
 
 
 COUNT_ROLE = Qt.ItemDataRole.UserRole + 20
@@ -97,7 +97,7 @@ class _CountDelegate(QStyledItemDelegate):
         if count is None:
             return
         painter.save()
-        painter.setPen(QColor("#B8C7B8"))
+        painter.setPen(QColor("#A9B4DE"))
         painter.drawText(option.rect.adjusted(0, 0, -12, 0),
                          Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, _count_label(int(count)))
         painter.restore()
@@ -233,7 +233,7 @@ class PreviewPage(QWidget):
         self._search_timer = QTimer(self)
         self._search_timer.setSingleShot(True)
         self._search_timer.setInterval(250)  # search once typing pauses, not on every key
-        self.empty_label = EmptyState("empty_library.png", art_height=90)
+        self.empty_label = EmptyState("folder", art_height=90)
         self.stack = QStackedWidget()
         for widget in (self.grid, self.meeting_list, self.search_results, self.empty_label):
             self.stack.addWidget(widget)
@@ -248,7 +248,7 @@ class PreviewPage(QWidget):
         self.splitter.setStretchFactor(0, 3)
         self.splitter.setStretchFactor(1, 2)
         layout.addWidget(self.splitter, 1)
-        self.top_hint = EmptyState("empty_library.png", "Explora y gestiona tus reuniones por organización.",
+        self.top_hint = EmptyState("book", "Explora y gestiona tus reuniones por organización.",
                                    art_height=100)
         layout.addWidget(self.top_hint)
         self.chat_button.toggled.connect(self.chat_panel.setVisible)
@@ -399,11 +399,13 @@ class PreviewPage(QWidget):
     def _show_organizations(self) -> None:
         self.grid.clear()
         vault = self.store.list_meetings(organization_id=None)
-        # The top level is Astro's library: a chest for the Cofre, a folder per organization.
-        self._card(VAULT_LABEL, len(vault), vault, ("vault", None, VAULT_LABEL), room_pixmap(TILE_ART["vault"]))
-        for index, organization in enumerate(self.store.list_organizations()):
+        # The top level: an archive box for the Cofre, a folder per organization, drawn in the accent color.
+        size = self.grid.iconSize()
+        self._card(VAULT_LABEL, len(vault), vault, ("vault", None, VAULT_LABEL),
+                   line_art(TILE_ART["vault"], size.width(), size.height()))
+        folder = line_art(TILE_ART["folders"], size.width(), size.height())
+        for organization in self.store.list_organizations():
             meetings = self.store.list_meetings(organization_id=organization["id"])
-            folder = room_pixmap(TILE_ART["folders"][index % len(TILE_ART["folders"])])
             self._card(organization["name"], organization["meeting_count"], meetings,
                        ("organization", organization["id"], organization["name"]), folder)
         self.stack.setCurrentWidget(self.grid)
@@ -606,7 +608,7 @@ class AdminPage(QWidget):
         columns = QHBoxLayout()
         columns.setSpacing(16)
         (organization_card, _title, self.organization_list, self.organization_empty,
-         organization_buttons) = self._column("Organizaciones", "Nueva", "folder", "tile_folder_planet.png")
+         organization_buttons) = self._column("Organizaciones", "Nueva", "folder", "folder")
         self.new_organization_button, self.rename_organization_button, self.delete_organization_button = (
             organization_buttons
         )
@@ -614,7 +616,7 @@ class AdminPage(QWidget):
             "Todavía no hay organizaciones. Crea la primera con «Nueva» para agrupar tus reuniones por cliente o área."
         )
         (project_card, self.project_title, self.project_list, self.project_empty,
-         project_buttons) = self._column("Proyectos", "Nuevo", "layers", "empty_projects.png")
+         project_buttons) = self._column("Proyectos", "Nuevo", "layers", "layers")
         self.new_project_button, self.rename_project_button, self.delete_project_button = project_buttons
         for card in (organization_card, project_card):
             card.setMinimumHeight(ADMIN_LIST_MIN_HEIGHT)
@@ -657,8 +659,8 @@ class AdminPage(QWidget):
         row.setSpacing(14)
         self.stat_labels: list[QLabel] = []
         self.stat_icons: list[QLabel] = []
-        for index, (icon, color) in enumerate((("folder", None), ("layers", "#44B244"), ("calendar", None),
-                                               ("archive", "#F7C948"))):
+        for index, (icon, color) in enumerate((("folder", None), ("layers", "#249FF1"), ("calendar", None),
+                                               ("archive", "#8B6BFF"))):
             if index:
                 divider = QFrame()
                 divider.setObjectName("statDivider")

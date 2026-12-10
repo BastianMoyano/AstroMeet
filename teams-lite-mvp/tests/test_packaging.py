@@ -18,14 +18,11 @@ class PackagingTests(unittest.TestCase):
                                  / f"{character}_{state}.png").is_file(), (character, state))
 
     def test_bundle_ships_the_room_art(self):
-        room = ROOT / "src" / "teams_lite" / "assets" / "room"  # bundled by the spec's assets folder
-        names = [f"header_{section}.png" for section in ("grabar", "biblioteca", "organizacion", "mascota")]
-        names += [f"icon_{section}.png" for section in ("grabar", "biblioteca", "organizacion", "mascota")]
-        names += ["sidebar_lantern.png", "room_left.png", "room_right.png", "empty_transcript.png",
-                  "empty_recordings.png", "empty_library.png", "empty_projects.png", "tile_vault.png",
-                  "tile_folder_planet.png", "tile_folder_star.png", "tip_bulb.png"]
-        for name in names:
-            self.assertTrue((room / name).is_file(), name)
+        assets = ROOT / "src" / "teams_lite" / "assets"  # bundled by the spec's assets folder
+        # Backgrounds, headers, empty states and tiles are drawn in code; only Geko and the tip bulb are pictures.
+        self.assertEqual(sorted(path.name for path in (assets / "room").glob("*.png")), ["tip_bulb.png"])
+        for name in ("geko_laptop_waving.png", "geko_laptop_coffee.png"):
+            self.assertTrue((assets / "geko" / name).is_file(), name)
 
     def test_bundle_ships_the_zenith_meet_visible_brand(self):
         assets = ROOT / "src" / "teams_lite" / "assets" / "branding"

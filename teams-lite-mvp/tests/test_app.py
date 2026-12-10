@@ -56,7 +56,7 @@ class AppTests(unittest.TestCase):
             try:
                 window.show()
                 self.application.processEvents()
-                self.assertEqual(COLORS['accent'], '#44B244')  # Zenith's brand green
+                self.assertEqual(COLORS['accent'], '#249FF1')  # Zenith Meet's blue accent
                 self.assertIn(COLORS['accent'], APP_STYLESHEET)
                 self.assertEqual(window.windowTitle(), 'Zenith Meet')
                 self.assertFalse(window.windowIcon().isNull())
@@ -2701,7 +2701,7 @@ class WorkspaceLayoutTests(unittest.TestCase):
 
 
 class RoomRedesignTests(unittest.TestCase):
-    """The "night room" redesign: every section is one of Astro's rooms, drawn with the mockups' pixel art."""
+    """The blue glass redesign: drawn backgrounds, line-icon headers and empty states, Geko in the corners."""
 
     @classmethod
     def setUpClass(cls):
@@ -2742,20 +2742,15 @@ class RoomRedesignTests(unittest.TestCase):
             finally:
                 window.close()
 
-    def test_every_section_opens_with_its_room_header(self):
+    def test_every_section_opens_with_its_header(self):
         expected = {
-            'Grabar': ('La sala de comando de Astro', 'Captura, transcribe y convierte tus reuniones en conocimiento.'),
-            'Biblioteca': ('La biblioteca de Astro',
-                           'Explora reuniones, revisa sus momentos y conversa con la IA desde un mismo lugar.'),
-            'Tareas': ('La pizarra de Astro',
-                       'Las tareas que dejaron tus reuniones, en un solo lugar para marcarlas como hechas.'),
-            'Organización': ('La sala de planificación',
-                             'Organiza tus reuniones por organización y proyecto, y mantén todo en orden.'),
-            'Equipo': ('La sala del equipo',
-                       'Comparte tareas con tus compañeros que también usan Zenith Meet, en una carpeta sincronizada.'),
-            'Respaldos': ('La bóveda de Astro',
-                          'Copia tus reuniones cada día a otra carpeta y recupéralas en un PC nuevo.'),
-            'Mascota': ('La habitación de Astro', 'Configura cómo te acompaña Astro durante tus reuniones.'),
+            'Grabar': 'Captura, transcribe y convierte tus reuniones en conocimiento.',
+            'Biblioteca': 'Explora reuniones, revisa sus momentos y conversa con la IA desde un mismo lugar.',
+            'Tareas': 'Las tareas que dejaron tus reuniones, en un solo lugar para marcarlas como hechas.',
+            'Organización': 'Organiza tus reuniones por organización y proyecto, y mantén todo en orden.',
+            'Equipo': 'Comparte tareas con tus compañeros que también usan Zenith Meet, en una carpeta sincronizada.',
+            'Respaldos': 'Copia tus reuniones cada día a otra carpeta y recupéralas en un PC nuevo.',
+            'Mascota': 'Configura cómo te acompaña Geko durante tus reuniones.',
         }
         with tempfile.TemporaryDirectory() as d:
             window = self._window(d)
@@ -2774,45 +2769,56 @@ class RoomRedesignTests(unittest.TestCase):
                         shown.append((name, window.pages.currentWidget().isAncestorOf(header)
                                       and header.isVisibleTo(window)))
                 self.assertEqual([(name, True) for name in expected], shown)
-                for name in expected:
+                for name, description in expected.items():
                     header = window.section_headers[name]
-                    subtitle, description = expected[name]
                     self.assertEqual(header.title.text(), name)
-                    self.assertEqual(header.subtitle.text(), f'✦ {subtitle}')
                     self.assertEqual(header.description.text(), description)
-                    self.assertFalse(header.scene.isNull(), name)
-                    self.assertFalse(header.icon.pixmap().isNull(), name)
+                    self.assertFalse(header.icon.pixmap().isNull(), name)  # its line icon in a glass tile
+                    texts = [label.text() for label in header.findChildren(QLabel)]
+                    self.assertFalse([text for text in texts if 'Astro' in text or '✦' in text], name)
+                    # Geko only greets in Grabar and Biblioteca, as in the references.
+                    self.assertEqual(not header.art.isNull(), name in ('Grabar', 'Biblioteca'), name)
             finally:
                 window.close()
 
-    def test_room_art_surrounds_the_sections(self):
+    def test_background_and_sidebar_are_drawn_in_blue_with_geko(self):
+        from teams_lite import __version__
         with tempfile.TemporaryDirectory() as d:
             window = self._window(d)
             try:
-                self.assertFalse(window.pages.left_art.isNull())
-                self.assertFalse(window.pages.right_art.isNull())
-                self.assertFalse(window.side_rail.lantern.isNull())
                 window.resize(1280, 800)
-                self.assertFalse(window.grab().isNull())  # painting the room never fails
+                window.show()
+                QApplication.processEvents()
+                self.assertFalse(window.side_rail.geko.isNull())  # Geko sits at the foot of the menu
+                self.assertEqual(window.side_footer.text(), f'v{__version__} · Zenith Meet')
+                image = window.pages.grab().toImage()
+                for x, y in ((image.width() // 2, 4), (6, image.height() - 6),
+                             (image.width() - 6, image.height() - 6)):
+                    color = image.pixelColor(x, y)  # deep blue, waves included: never the old green room
+                    self.assertGreater(color.blue(), color.green(), (x, y))
+                    self.assertGreater(color.blue(), color.red(), (x, y))
+                rail = window.side_rail.grab().toImage().pixelColor(4, 300)
+                self.assertGreater(rail.blue(), rail.green())
             finally:
                 window.close()
 
-    def test_missing_room_art_never_breaks_a_section(self):
+    def test_missing_geko_art_never_breaks_a_section(self):
         from teams_lite import room
         with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as empty, \
-             mock.patch.object(room, 'ROOM_DIR', Path(empty)):
-            room.room_pixmap.cache_clear()
+             mock.patch.object(room, 'GEKO_DIR', Path(empty)):
+            room.geko_pixmap.cache_clear()
             try:
                 window = self._window(d)
                 try:
                     header = window.section_headers['Grabar']
-                    self.assertTrue(header.scene.isNull())
+                    self.assertTrue(header.art.isNull())
+                    self.assertTrue(window.side_rail.geko.isNull())
                     self.assertEqual(header.title.text(), 'Grabar')
                     self.assertFalse(window.grab().isNull())
                 finally:
                     window.close()
             finally:
-                room.room_pixmap.cache_clear()
+                room.geko_pixmap.cache_clear()
 
     def test_recording_room_empty_states_and_see_all(self):
         with tempfile.TemporaryDirectory() as d:
