@@ -17,8 +17,8 @@ Branch: feat/commercial-redesign from main (6bbf93d). Delivery: one release afte
 
 ## Tasks
 
-- T1 [S1, S6] palette, glass cards, nav pill, sidebar footer — inline — pending
-- T2 [S3, S4, S5] code-drawn background, headers, empty states, tiles — inline — pending
+- T1 [S1, S6] palette, glass cards, nav pill, sidebar footer — delegated (parallel with T3) — done, 5766d09
+- T2 [S3, S4, S5] code-drawn background, headers, empty states, tiles (+ S8 header descriptions) — delegated (parallel with T3) — done, 5766d09
 - T3 [S7] Geko mascot replaces the pixel sprites — inline — pending
 - T4 [S8] texts, README, docs — inline — pending
 - T5 full suite, screenshots of each section, release notes — inline — pending
@@ -29,3 +29,4 @@ Branch: feat/commercial-redesign from main (6bbf93d). Delivery: one release afte
 - L2 User: "el logo logo usa el actual de zenith" + three transparent Geko PNGs (waving 1254², laptop+coffee 1536×1024, laptop+waving 1536×1024), trimmed to 640px in assets.
 - L3 User: "geko se llamara la mascota".
 - L4 Told the user the "Reunión activa" call controls cannot exist (the app does not run the call); a "Grabando" view in that style was offered, not requested.
+- L5 T1+T2 (5766d09): RED observed for the accent, header (no Astro/✦, Geko only in Grabar/Biblioteca), blue background/sidebar Geko/footer and missing-Geko tests; GREEN after. Full suite: 509 passed, 2 failed (the known base failures: test_ocr Tesseract without pytesseract, Tasks kanban 'Migrar el CRM'). Room PNGs removed except tip_bulb.png (mascot unit). Pre-existing: Tareas stat chips clip their text at 1400px (same on the base).
