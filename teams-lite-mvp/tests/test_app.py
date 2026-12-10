@@ -4036,7 +4036,7 @@ class TasksSectionUiTests(_DataDirUiCase):
         finally:
             window.close()
 
-        window = self._window()  # the board survives a restart
+        window = self._tasks_window(date(2026, 12, 1))  # the board survives a restart (same day: Hechas shows recent ones)
         try:
             window.side_nav.setCurrentRow(2)
             self.assertEqual(['Llamar al cliente', 'Enviar la propuesta'],
