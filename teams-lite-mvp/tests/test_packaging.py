@@ -34,11 +34,21 @@ class PackagingTests(unittest.TestCase):
 
     def test_readme_presents_the_zenith_meet_identity(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertIn("![Zenith Meet — Tu compañero inteligente de reuniones](docs/images/astromeet-overview.png)", readme)
+        self.assertIn("![Zenith Meet — Tu asistente inteligente de reuniones](docs/images/zenith-meet-overview.png)", readme)
+        self.assertIn("**Convierte tus reuniones en resultados**", readme)
         self.assertIn("Cada reunión tiene una historia. Geko la recuerda.", readme)
         self.assertNotIn("Astro la recuerda", readme)
-        self.assertIn("Grabación · Capturas · Transcripción · Minutas", readme)
-        self.assertTrue((ROOT / "docs" / "images" / "astromeet-overview.png").is_file())
+        self.assertIn("Grabación · Capturas · Transcripción · Minutas · Tareas", readme)
+        self.assertTrue((ROOT / "docs" / "images" / "zenith-meet-overview.png").is_file())
+        self.assertFalse((ROOT / "docs" / "images" / "astromeet-overview.png").exists())
+
+    def test_repository_readme_presents_zenith_meet_and_geko(self):
+        readme = (ROOT.parent / "README.md").read_text(encoding="utf-8")
+        self.assertEqual("# Zenith Meet", readme.splitlines()[0])
+        self.assertIn("(teams-lite-mvp/docs/images/zenith-meet-overview.png)", readme)
+        self.assertIn("Cada reunión tiene una historia. Geko la recuerda.", readme)
+        self.assertNotIn("Astro ", readme)
+        self.assertNotIn("AstroMeet is", readme)
 
     def _spec_entry_script(self) -> Path:
         spec = (ROOT / "TeamsLite.spec").read_text(encoding="utf-8")

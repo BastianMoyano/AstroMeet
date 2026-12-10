@@ -1,35 +1,38 @@
-# AstroMeet
+# Zenith Meet
 
-![AstroMeet — Tu compañero inteligente de reuniones](teams-lite-mvp/docs/images/astromeet-overview.png)
+![Zenith Meet — Tu asistente inteligente de reuniones](teams-lite-mvp/docs/images/zenith-meet-overview.png)
 
-**Tu compañero inteligente de reuniones**
+**Convierte tus reuniones en resultados**
 
-> Cada reunión tiene una historia. Astro la recuerda.
+*Tu asistente inteligente de reuniones*
 
-**Grabación · Capturas · Transcripción · Minutas**
+> Cada reunión tiene una historia. Geko la recuerda.
 
-## Identity
+**Grabación · Capturas · Transcripción · Minutas · Tareas**
+
+Zenith Meet is a Windows desktop app that records your meetings (Microsoft Teams or any other call) and turns them into minutes, decisions and tasks you can follow up. Its first priority is **never losing the audio**.
+
+## What it does
 
 | | |
 | --- | --- |
-| **Application** | AstroMeet |
-| **Mascot** | Astro |
-| **Slogan** | Cada reunión tiene una historia. Astro la recuerda. |
+| **Graba** | Records your microphone and the Windows system output as separate, recoverable audio segments, so an interrupted session can still be recovered. During the call, **Capturar** marks a moment and saves a screenshot of the Teams window. |
+| **Transcribe** | Transcribes the finished recording locally on the CPU, with timestamps, without sending audio to the cloud. It can use the visible Teams participant names to tell who was speaking. |
+| **Genera minutas** | Drafts the minutes (objective, attendees, topics, decisions, tasks and open items) from the transcript and the marked moments, with a locally installed Claude Code or Codex CLI. |
+| **Gestiona tareas** | Collects every meeting's tasks on one board (pending, in progress, blocked, done), with owners and due dates, and reminds you each morning of what is due. |
+| **Colabora** | Shares the tasks each colleague owns through a synced OneDrive or SharePoint folder, with no server. |
 
-## What it is
+## Geko
 
-AstroMeet is a Windows desktop app that records your meetings (Microsoft Teams or any other call) and turns them into something you can use afterwards. Its first priority is **never losing the audio**.
+Geko, the mascot, floats on screen and shows what the app is doing: recording, capturing, processing, done, or something went wrong. A click on Geko opens **Grabar**, **Capturar** and **OCR**; when a call starts, Geko asks whether to record it.
 
-- **Grabación (recording):** captures your microphone and the Windows system output as separate, recoverable audio segments, so an interrupted session can still be recovered.
-- **Capturas (screenshots):** mark an important moment during the meeting; AstroMeet saves its time in the recording and a screenshot of the Teams window.
-- **Transcripción (transcription):** transcribes the finished recording locally on the CPU, with timestamps, without sending audio to the cloud. It can also use the visible Teams participant labels to tell who was speaking.
-- **Minutas (minutes):** drafts the meeting minutes (objective, attendees, topics, decisions, tasks, and open items) from the transcript and the marked moments, using a locally installed Claude Code or Codex CLI.
-
-Astro, the mascot, floats on screen and shows what the app is doing: recording, capturing, processing, or done.
+## Privacy
 
 Recording and transcription run on your machine, with no GPU, no Node or Electron, and no private Microsoft Teams APIs. Only the minutes step sends the transcript text, never the audio or screenshots, to the AI CLI you choose.
 
 ## Get started
 
-- **Download:** the installer for each version is on the [Releases](https://github.com/BastianMoyano/AstroMeet/releases) page.
-- **Develop:** the source, requirements, installation, and tests are documented in [`teams-lite-mvp/README.md`](teams-lite-mvp/README.md).
+- **Download:** the installer for each version is on the [Releases](https://github.com/BastianMoyano/AstroMeet/releases) page. Once installed, Zenith Meet updates itself.
+- **Develop:** the source, requirements, installation and tests are documented in [`teams-lite-mvp/README.md`](teams-lite-mvp/README.md).
+
+Before 0.18.0 the app was called AstroMeet. Internal names such as `TeamsLite.exe`, the installer file and the releases repository keep the old names so updates keep working.
