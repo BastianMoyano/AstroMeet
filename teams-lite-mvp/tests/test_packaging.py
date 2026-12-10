@@ -49,6 +49,11 @@ class PackagingTests(unittest.TestCase):
         self.assertIn("Cada reunión tiene una historia. Geko la recuerda.", readme)
         self.assertNotIn("Astro ", readme)
         self.assertNotIn("AstroMeet is", readme)
+        # The architecture diagram, light and dark, with its source next to it.
+        self.assertIn("## How it works", readme)
+        for name in ("architecture.png", "architecture-dark.png", "architecture.html"):
+            self.assertIn(f"teams-lite-mvp/docs/images/{name}", readme)
+            self.assertTrue((ROOT / "docs" / "images" / name).is_file(), name)
 
     def _spec_entry_script(self) -> Path:
         spec = (ROOT / "TeamsLite.spec").read_text(encoding="utf-8")
