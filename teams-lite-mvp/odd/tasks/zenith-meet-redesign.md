@@ -19,8 +19,8 @@ Branch: feat/commercial-redesign from main (6bbf93d). Delivery: one release afte
 
 - T1 [S1, S6] palette, glass cards, nav pill, sidebar footer — inline — pending
 - T2 [S3, S4, S5] code-drawn background, headers, empty states, tiles — inline — pending
-- T3 [S7] Geko replaces Astro/Aster/Brasa as the built-in sprite character — delegated (parallel with T1/T2) — done in redesign-geko (commit: see L6); Geko strips pending from the user
-- T4 [S8] texts, README, docs — mascot/Tareas texts, README mascot sections and tagline, docs/geko-sprites.md done in redesign-geko (L6); README line about rooms and room.py texts left to the theme unit
+- T3 [S7] Geko replaces Astro/Aster/Brasa as the built-in sprite character — delegated (parallel with T1/T2) — done, commit e9b57f4 on redesign-geko; Geko strips pending from the user
+- T4 [S8] texts, README, docs — mascot/Tareas texts, README mascot sections and tagline, docs/geko-sprites.md done, commit e9b57f4 (L6); README line about rooms and room.py texts left to the theme unit
 - T5 full suite, screenshots of each section, release notes — inline — pending
 
 ## Log
