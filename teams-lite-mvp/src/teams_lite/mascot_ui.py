@@ -1,4 +1,4 @@
-"""Astro, the floating pixel-art mascot, and the Mascota settings section."""
+"""Geko, the floating pixel-art chameleon, and the Mascota settings section."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -22,11 +22,11 @@ from PySide6.QtWidgets import (
 )
 
 from .astro import AstroMachine, AstroState
-from .astro_sprites import MASCOTS_DIR, Animation, list_characters, scale_pixels
+from .astro_sprites import DEFAULT_CHARACTER, MASCOTS_DIR, Animation, list_characters, scale_pixels
 from .library_ui import PlacementPicker
 from .mascot import DEFAULT_TITLE, SCALES, MascotSettings
 from .moments import format_offset
-from .room import SectionHeader, room_pixmap, title_row
+from .room import SectionHeader, title_row
 from .storage import Storage
 
 DRAG_THRESHOLD = 4  # pixels: a smaller movement is a click that unfolds the actions
@@ -41,11 +41,11 @@ PREVIEW_PX = 128  # the Mascota section's preview box: 64 px frames at 2x, the 3
 
 
 class MascotWidget(QWidget):
-    """Astro floats over Teams: its look follows the app's real state.
+    """Geko floats over Teams: its look follows the app's real state.
 
     A click unfolds its actions around it (Grabar/Detener on the left, Capturar on the right, OCR
-    below) without moving Astro; a double click opens Zenith Meet; a drag moves it. Its settings live
-    in the Mascota section, not on Astro.
+    below) without moving Geko; a double click opens Zenith Meet; a drag moves it. Its settings live
+    in the Mascota section, not on Geko.
     """
 
     record_requested = Signal()
@@ -55,11 +55,11 @@ class MascotWidget(QWidget):
     moved = Signal(int, int)
 
     def __init__(self, machine: AstroMachine, parent: QWidget | None = None):
-        # WindowDoesNotAcceptFocus: clicking Astro never takes the keyboard away from Teams.
+        # WindowDoesNotAcceptFocus: clicking Geko never takes the keyboard away from Teams.
         super().__init__(parent, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
                          | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowDoesNotAcceptFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setWindowTitle("Zenith Meet · Astro")
+        self.setWindowTitle("Zenith Meet · Geko")
         self.machine = machine
         self._animations: dict[AstroState, Animation] = {}
         self._scale = 3
@@ -84,7 +84,7 @@ class MascotWidget(QWidget):
         self.bubble.hide()
         layout.addWidget(self.bubble, 0, 0, 1, 3, Qt.AlignmentFlag.AlignHCenter)
         self.sprite = QLabel()
-        self.sprite.setToolTip("Astro · clic: acciones · doble clic: abrir Zenith Meet · arrastrar: mover")
+        self.sprite.setToolTip("Geko · clic: acciones · doble clic: abrir Zenith Meet · arrastrar: mover")
         self.sprite.setCursor(Qt.CursorShape.PointingHandCursor)
         layout.addWidget(self.sprite, 1, 1, Qt.AlignmentFlag.AlignCenter)
         self.timer_label = QLabel()
@@ -133,7 +133,7 @@ class MascotWidget(QWidget):
         self._fold_timer.timeout.connect(lambda: self.set_actions_open(False))
         self.set_recording(False)
 
-    # Actions around Astro ---------------------------------------------------------------------
+    # Actions around Geko ----------------------------------------------------------------------
     def actions_open(self) -> bool:
         return not self.record_button.isHidden()
 
@@ -180,7 +180,7 @@ class MascotWidget(QWidget):
             self._fades.append(fade)
 
     def _keep_sprite_still(self, change) -> None:
-        """Apply a layout change and move the window so Astro stays exactly where it was on screen."""
+        """Apply a layout change and move the window so Geko stays exactly where it was on screen."""
         before = self.sprite.mapToGlobal(QPoint(0, 0))
         change()
         self.layout().activate()
@@ -267,7 +267,7 @@ class MascotWidget(QWidget):
         if self._started is not None:
             self.timer_label.setText(format_offset(max(0.0, time.monotonic() - self._started)))
 
-    # Timers only run while Astro is on screen: nothing to draw, nothing to spend.
+    # Timers only run while Geko is on screen: nothing to draw, nothing to spend.
     def showEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().showEvent(event)
         self._poll.start()
@@ -314,7 +314,7 @@ class MascotWidget(QWidget):
 
 
 class MascotPreview(QWidget):
-    """The chosen character's idle pixel art, shown large in the Mascota section before it floats over Teams."""
+    """Geko's (or the chosen character's) idle pixel art, shown large in the Mascota section."""
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -381,7 +381,7 @@ class MascotPreview(QWidget):
 
 
 class MascotSettingsPage(QWidget):
-    """The Mascota section: what Astro records with, how it looks and whether it is shown."""
+    """The Mascota section: what Geko records with, how it looks and whether it is shown."""
 
     changed = Signal(object)  # MascotSettings
 
@@ -410,7 +410,7 @@ class MascotSettingsPage(QWidget):
         form.setContentsMargins(20, 18, 20, 18)
         form.setSpacing(10)
         form.addLayout(title_row("Grabación rápida", "zap", "#F7C948")[0])
-        name_hint = QLabel("Nombre de las reuniones que inicia Astro")
+        name_hint = QLabel("Nombre de las reuniones que inicia Geko")
         name_hint.setObjectName("fieldHint")
         form.addWidget(name_hint)
         self.title_input = QLineEdit(settings.title)
@@ -430,8 +430,9 @@ class MascotSettingsPage(QWidget):
         options = QVBoxLayout(look)
         options.setContentsMargins(20, 18, 20, 18)
         options.setSpacing(10)
-        options.addLayout(title_row("Astro", "sparkle")[0])
-        self.show_checkbox = QCheckBox("Mostrar a Astro sobre las demás ventanas")
+        look_row, self.look_title = title_row("Geko", "sparkle")
+        options.addLayout(look_row)
+        self.show_checkbox = QCheckBox("Mostrar a Geko sobre las demás ventanas")
         self.show_checkbox.setChecked(settings.enabled)
         self.sound_checkbox = QCheckBox("Efectos de sonido (aviso al capturar)")
         self.sound_checkbox.setChecked(settings.sound)
@@ -440,17 +441,17 @@ class MascotSettingsPage(QWidget):
         self.ask_on_call_checkbox = QCheckBox("Preguntar si quiero grabar cuando empieza una llamada")
         self.ask_on_call_checkbox.setToolTip(
             "Cuando Teams, Zoom, Webex, Slack, Discord o el navegador usan el micrófono unos segundos, "
-            "Astro pregunta una vez por llamada"
+            "Geko pregunta una vez por llamada"
         )
         self.ask_on_call_checkbox.setChecked(settings.ask_on_call)
         self.ask_on_call_end_checkbox = QCheckBox("Preguntar si termino la grabación cuando se corta la llamada")
         self.ask_on_call_end_checkbox.setToolTip(
-            "Si grabas una llamada y la aplicación suelta el micrófono unos segundos, Astro pregunta una vez"
+            "Si grabas una llamada y la aplicación suelta el micrófono unos segundos, Geko pregunta una vez"
         )
         self.ask_on_call_end_checkbox.setChecked(settings.ask_on_call_end)
         self.recap_on_call_checkbox = QCheckBox("Repasar los pendientes del proyecto cuando empieza una llamada")
         self.recap_on_call_checkbox.setToolTip(
-            "Astro reconoce el proyecto por el título de la reunión de Teams (una reunión anterior con el mismo "
+            "Geko reconoce el proyecto por el título de la reunión de Teams (una reunión anterior con el mismo "
             "título, o el nombre del proyecto en el título) y dice sus tareas pendientes y sus últimas decisiones"
         )
         self.recap_on_call_checkbox.setChecked(settings.recap_on_call)
@@ -464,18 +465,22 @@ class MascotSettingsPage(QWidget):
         for scale in SCALES:
             self.size_combo.addItem(SIZE_LABELS[scale], scale)
         self.size_combo.setCurrentIndex(max(0, self.size_combo.findData(settings.scale)))
-        character_hint = QLabel("Personaje")
-        character_hint.setObjectName("fieldHint")
+        # Only shown when the user added characters of their own: with Geko alone there is nothing to pick.
+        self.character_hint = QLabel("Personaje")
+        self.character_hint.setObjectName("fieldHint")
         self.character_combo = QComboBox()
         self.character_combo.setAccessibleName("Personaje de la mascota")
-        for widget in (size_hint, self.size_combo, character_hint, self.character_combo):
+        for widget in (size_hint, self.size_combo, self.character_hint, self.character_combo):
             row.addWidget(widget)
         row.addStretch(1)
         options.addLayout(row)
         buttons = QHBoxLayout()
         self.open_folder_button = QPushButton("Abrir carpeta de personajes")
         self.open_folder_button.setObjectName("ghostButton")
-        self.open_folder_button.setToolTip("Pon aquí una carpeta por personaje con sus 8 PNG (ver docs/astro-sprites.md)")
+        self.open_folder_button.setToolTip(
+            "Pon aquí una carpeta por personaje con sus 8 PNG; aparece en «Personaje» junto a Geko "
+            "(ver docs/geko-sprites.md)"
+        )
         self.reset_position_button = QPushButton("Volver a la posición inicial")
         self.reset_position_button.setObjectName("ghostButton")
         buttons.addWidget(self.open_folder_button)
@@ -496,7 +501,7 @@ class MascotSettingsPage(QWidget):
         how_layout.setSpacing(10)
         how_layout.addLayout(title_row("¿Cómo funciona?", "info")[0])
         self.explanation = QLabel(
-            "Astro flota sobre Teams y muestra lo que pasa: grabando, capturando, procesando o si algo falló."
+            "Geko flota sobre Teams y muestra lo que pasa: grabando, capturando, procesando o si algo falló."
         )
         self.explanation.setObjectName("roomDescription")
         self.explanation.setWordWrap(True)
@@ -509,10 +514,11 @@ class MascotSettingsPage(QWidget):
         tip_layout = QHBoxLayout(tip)
         tip_layout.setContentsMargins(18, 14, 18, 14)
         tip_layout.setSpacing(12)
-        bulb = QLabel()
-        bulb.setPixmap(room_pixmap("tip_bulb.png"))
-        tip_layout.addWidget(bulb, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.tip_text = QLabel("Tip: haz clic en Astro para desplegar sus acciones: Grabar, Detener, Capturar y OCR.")
+        from .app import COLORS, _render_svg  # late: app imports this module
+        self.tip_icon = QLabel()
+        self.tip_icon.setPixmap(_render_svg("lightbulb", COLORS["accent"], 28))
+        tip_layout.addWidget(self.tip_icon, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.tip_text = QLabel("Tip: haz clic en Geko para desplegar sus acciones: Grabar, Detener, Capturar y OCR.")
         self.tip_text.setObjectName("tipText")
         self.tip_text.setWordWrap(True)
         self.tip_text.setToolTip(
@@ -539,19 +545,27 @@ class MascotSettingsPage(QWidget):
         return self._settings
 
     def reload_characters(self) -> None:
+        """Geko plus the user's own characters; the picker only shows when there is more than Geko."""
         self.character_combo.blockSignals(True)
         self.character_combo.clear()
         for name in list_characters(self._store.root):
             self.character_combo.addItem(name.capitalize(), name)
         self.character_combo.setCurrentIndex(max(0, self.character_combo.findData(self._settings.character)))
         self.character_combo.blockSignals(False)
+        several = self.character_combo.count() > 1
+        self.character_hint.setVisible(several)
+        self.character_combo.setVisible(several)
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().showEvent(event)
+        self.reload_characters()  # a folder added to data/mascots while the app runs appears here
 
     def set_sprite_problems(self, problems: list[str], custom: bool) -> None:
         if problems:
             self.sprite_notice.setText("Algunos dibujos no se pudieron usar: " + " ".join(problems))
         elif not custom:
             self.sprite_notice.setText(
-                "Astro usa un dibujo provisional. Agrega tus PNG en la carpeta de personajes para reemplazarlo."
+                "Geko usa un dibujo provisional. Agrega tus PNG en la carpeta de personajes para reemplazarlo."
             )
         else:
             self.sprite_notice.setText("")
@@ -588,6 +602,6 @@ class MascotSettingsPage(QWidget):
         self._settings.organization_id = self.placement_picker.organization_id()
         self._settings.project_id = self.placement_picker.project_id()
         self._settings.scale = int(self.size_combo.currentData() or 3)
-        self._settings.character = str(self.character_combo.currentData() or "astro")
+        self._settings.character = str(self.character_combo.currentData() or DEFAULT_CHARACTER)
         self.preview.set_motion(self._settings.motion)
         self.changed.emit(self._settings)

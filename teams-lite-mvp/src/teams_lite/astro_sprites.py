@@ -1,6 +1,6 @@
-"""Mascot spritesheets: the user's PNGs, then the characters shipped with the app, then a code-drawn Astro.
+"""Mascot spritesheets: the user's PNGs, then Geko as shipped with the app, then a code-drawn placeholder.
 
-Contract for a character (see docs/astro-sprites.md): a folder `data/mascots/<name>/` with one PNG
+Contract for a character (see docs/geko-sprites.md): a folder `data/mascots/<name>/` with one PNG
 per state, named `<name>_<state>.png`, `astro_<state>.png` or `<state>.png`. Each PNG is one
 horizontal strip of square frames (frame width = image height), transparent background, any
 number of frames. A missing or broken file falls back to the placeholder for that state only.
@@ -17,8 +17,8 @@ from PySide6.QtGui import QColor, QImage
 from .astro import AstroState
 
 MASCOTS_DIR = "mascots"
-DEFAULT_CHARACTER = "astro"
-BUILTIN_DIR = Path(__file__).resolve().parent / "assets" / MASCOTS_DIR  # Astro, Aster and Brasa ship with the app
+DEFAULT_CHARACTER = "geko"
+BUILTIN_DIR = Path(__file__).resolve().parent / "assets" / MASCOTS_DIR  # Geko ships with the app
 FPS = {
     AstroState.IDLE: 4, AstroState.MOVING: 8, AstroState.RECORDING: 5, AstroState.STOPPING: 6,
     AstroState.CAPTURING: 8, AstroState.PROCESSING: 6, AstroState.SUCCESS: 6, AstroState.ERROR: 4,
@@ -41,7 +41,7 @@ def _character_folders(root: Path) -> set[str]:
 
 
 def list_characters(data_root: str | Path, *, builtin_root: str | Path = BUILTIN_DIR) -> list[str]:
-    """Astro first (always available), then the shipped and the user's characters by name."""
+    """Geko first (always available), then the user's own characters by name."""
     found = _character_folders(Path(data_root) / MASCOTS_DIR) | _character_folders(Path(builtin_root))
     return [DEFAULT_CHARACTER] + sorted(found - {DEFAULT_CHARACTER})
 

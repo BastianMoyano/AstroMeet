@@ -15,7 +15,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtCore import QEvent, Qt, QUrl
 from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QBoxLayout, QLabel, QTextBrowser
+from PySide6.QtWidgets import QAbstractButton, QApplication, QBoxLayout, QLabel, QTextBrowser
 
 from teams_lite.app import APP_STYLESHEET, COLORS, _MEETING_ROLE, MainWindow
 from teams_lite.config import AppConfig
@@ -62,8 +62,9 @@ class AppTests(unittest.TestCase):
                 self.assertFalse(window.windowIcon().isNull())
                 self.assertEqual(window.brand_title.text(), 'Zenith Meet')
                 self.assertEqual(window.brand_tagline.text(), 'Tu compañero inteligente de reuniones')
-                self.assertEqual(window.mascot.windowTitle(), 'Zenith Meet · Astro')
+                self.assertEqual(window.mascot.windowTitle(), 'Zenith Meet · Geko')
                 self.assertIn('abrir Zenith Meet', window.mascot.sprite.toolTip())
+                self.assertTrue(window.mascot.sprite.toolTip().startswith('Geko'))
                 self.assertEqual(
                     [window.side_nav.item(index).text() for index in range(window.side_nav.count())],
                     ['Grabar', 'Biblioteca', 'Tareas', 'Configuración'],
@@ -503,6 +504,18 @@ def _mouse(kind, widget, x, y):
                        Qt.KeyboardModifier.NoModifier)
 
 
+def _sprite_strip(data_dir, character, size, *, frames=2, state='idle'):
+    """A character's strip in the user's data/mascots folder: tests never depend on the shipped pixels."""
+    from PySide6.QtGui import QColor
+    strip = QImage(size * frames, size, QImage.Format.Format_ARGB32)
+    strip.fill(0)
+    for frame in range(frames):
+        strip.setPixelColor(frame * size + frame, 1, QColor(200, 60, 60))  # a different pixel per frame
+    folder = Path(data_dir) / 'mascots' / character
+    folder.mkdir(parents=True, exist_ok=True)
+    strip.save(str(folder / f'{character}_{state}.png'))
+
+
 class MascotUiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -522,9 +535,10 @@ class MascotUiTests(unittest.TestCase):
             self.application.processEvents()
             time.sleep(0.01)
 
-    def test_astro_floats_and_runs_the_quick_actions_from_its_menu(self):
+    def test_geko_floats_and_runs_the_quick_actions_from_its_menu(self):
         from teams_lite.astro import AstroState
         with tempfile.TemporaryDirectory() as d, mock.patch('teams_lite.app.Recorder', _FakeRecorder):
+            _sprite_strip(d, 'geko', 64)
             window = self._window(d)
             try:
                 mascot = window.mascot
@@ -532,10 +546,10 @@ class MascotUiTests(unittest.TestCase):
                 self.assertTrue(mascot.windowFlags() & Qt.WindowType.WindowStaysOnTopHint)
                 self.assertTrue(mascot.windowFlags() & Qt.WindowType.FramelessWindowHint)
                 self.assertTrue(mascot.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus)
-                self.assertEqual(mascot.sprite.pixmap().width(), 64 * 3)  # the shipped 64 px Astro at the default size
+                self.assertEqual(mascot.sprite.pixmap().width(), 64 * 3)  # 64 px Geko frames at the default size
                 self.assertFalse(hasattr(mascot, 'menu'))  # settings live in the Mascota section only
                 for button in (mascot.record_button, mascot.capture_button, mascot.ocr_button):
-                    self.assertTrue(button.isHidden())  # folded until Astro is clicked
+                    self.assertTrue(button.isHidden())  # folded until Geko is clicked
 
                 sprite_before = mascot.sprite.mapToGlobal(mascot.sprite.rect().topLeft())
                 mascot.mousePressEvent(_mouse(QEvent.Type.MouseButtonPress, mascot, 10, 10))
@@ -586,7 +600,7 @@ class MascotUiTests(unittest.TestCase):
                 self._close(window)
             self.assertTrue(mascot.isHidden())  # closing Teams Lite closes its mascot
 
-    def test_astro_bubble_shows_the_whole_message(self):
+    def test_geko_bubble_shows_the_whole_message(self):
         with tempfile.TemporaryDirectory() as d:
             window = self._window(d)
             try:
@@ -606,7 +620,7 @@ class MascotUiTests(unittest.TestCase):
             finally:
                 window.close()
 
-    def test_astro_mirrors_real_events(self):
+    def test_geko_mirrors_real_events(self):
         from teams_lite.astro import AstroState
         with tempfile.TemporaryDirectory() as d, \
              mock.patch('teams_lite.app.Recorder', _FakeRecorder), \
@@ -650,7 +664,7 @@ class MascotUiTests(unittest.TestCase):
             finally:
                 window.close()
 
-    def test_recording_never_depends_on_astro(self):
+    def test_recording_never_depends_on_geko(self):
         with tempfile.TemporaryDirectory() as d, mock.patch('teams_lite.app.Recorder', _FakeRecorder):
             window = self._window(d)
             try:
@@ -668,10 +682,8 @@ class MascotUiTests(unittest.TestCase):
              mock.patch('teams_lite.app.Recorder', _FakeRecorder), \
              mock.patch('teams_lite.app._confirmation_beep') as beep, \
              mock.patch('teams_lite.app.capture_moment', return_value={'offset_seconds': 1.0, 'image': None}):
-            strip = QImage(32, 16, QImage.Format.Format_ARGB32)
-            strip.fill(0)
-            (Path(d) / 'mascots' / 'brasa').mkdir(parents=True)
-            strip.save(str(Path(d) / 'mascots' / 'brasa' / 'idle.png'))
+            _sprite_strip(d, 'geko', 64)
+            _sprite_strip(d, 'nube', 16)  # a character the user drew
             window = self._window(d)
             try:
                 page, mascot = window.mascot_page, window.mascot
@@ -682,14 +694,17 @@ class MascotUiTests(unittest.TestCase):
                 page.motion_checkbox.setChecked(True)
                 self.assertTrue(mascot.frame_timer.isActive())
 
+                self.assertEqual([page.size_combo.itemText(i) for i in range(page.size_combo.count())],
+                                 ['Pequeña', 'Mediana', 'Grande', 'Muy grande'])
                 page.size_combo.setCurrentIndex(page.size_combo.findData(4))
                 self.assertEqual(mascot.sprite.pixmap().width(), 64 * 4)
-                self.assertEqual(page.character_combo.currentData(), 'astro')
+                self.assertFalse(page.character_combo.isHidden())  # there is someone else to choose
+                self.assertEqual(page.character_combo.currentData(), 'geko')
                 self.assertEqual([page.character_combo.itemData(i) for i in range(page.character_combo.count())],
-                                 ['astro', 'aster', 'brasa'])
-                page.character_combo.setCurrentIndex(page.character_combo.findData('brasa'))
+                                 ['geko', 'nube'])
+                page.character_combo.setCurrentIndex(page.character_combo.findData('nube'))
                 self.assertEqual(mascot.sprite.pixmap().width(), 16 * 4)  # the user's 16 px frames
-                self.assertEqual(load_mascot_settings(d).character, 'brasa')
+                self.assertEqual(load_mascot_settings(d).character, 'nube')
 
                 page.sound_checkbox.setChecked(False)
                 window.quick_start_recording()
@@ -698,12 +713,39 @@ class MascotUiTests(unittest.TestCase):
             finally:
                 self._close(window)
 
+    def test_with_only_geko_there_is_no_character_to_pick(self):
+        from teams_lite.mascot import load_mascot_settings
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / 'mascot.json').write_text(json.dumps({'character': 'brasa', 'scale': 2}), encoding='utf-8')
+            window = self._window(d)  # settings saved while Brasa shipped with the app
+            try:
+                page = window.mascot_page
+                self.assertTrue(page.character_combo.isHidden())
+                self.assertTrue(page.character_hint.isHidden())
+                self.assertEqual(page.preview.name.text(), 'Geko')
+                self.assertEqual(page.settings().character, 'geko')
+                self.assertEqual(page.size_combo.currentData(), 2)
+                self.assertEqual(page.open_folder_button.text(), 'Abrir carpeta de personajes')
+                self.assertIn('docs/geko-sprites.md', page.open_folder_button.toolTip())
+                page.motion_checkbox.setChecked(False)
+                self.assertEqual(load_mascot_settings(d).character, 'geko')
+
+                _sprite_strip(d, 'nube', 16)  # a character added while the app runs
+                window.show()
+                window.show_settings('Mascota')
+                self.assertFalse(page.character_combo.isHidden())  # listed when the section opens
+                self.assertEqual([page.character_combo.itemData(i) for i in range(page.character_combo.count())],
+                                 ['geko', 'nube'])
+            finally:
+                self._close(window)
 
     def test_mascot_section_previews_the_selected_character_pixel_art(self):
         from PySide6.QtGui import QPixmap
         from teams_lite.astro import AstroState
         from teams_lite.astro_sprites import load_animations, scale_pixels
         with tempfile.TemporaryDirectory() as d:
+            _sprite_strip(d, 'geko', 64)
+            _sprite_strip(d, 'nube', 32, frames=3)
             window = self._window(d)
             try:
                 page = window.mascot_page
@@ -718,26 +760,26 @@ class MascotUiTests(unittest.TestCase):
 
                 self.assertEqual(page.preview.sprite.pixmap().width(), page.preview.sprite.pixmap().height())
                 self.assertGreaterEqual(page.preview.sprite.pixmap().width(), 128)  # big enough to see the pixels
-                self.assertIn(previewed(), idle_frames('astro'))
-                self.assertEqual(page.preview.name.text(), 'Astro')
+                self.assertIn(previewed(), idle_frames('geko'))
+                self.assertEqual(page.preview.name.text(), 'Geko')
 
-                page.character_combo.setCurrentIndex(page.character_combo.findData('brasa'))
-                self.assertIn(previewed(), idle_frames('brasa'))
-                self.assertNotIn(previewed(), idle_frames('astro'))
-                self.assertEqual(page.preview.name.text(), 'Brasa')
+                page.character_combo.setCurrentIndex(page.character_combo.findData('nube'))
+                self.assertIn(previewed(), idle_frames('nube'))
+                self.assertNotIn(previewed(), idle_frames('geko'))
+                self.assertEqual(page.preview.name.text(), 'Nube')
 
                 self.assertFalse(page.preview.frame_timer.isActive())  # the section is not on screen yet
                 window.show()
                 window.show_settings('Mascota')
                 self.assertTrue(page.preview.frame_timer.isActive())
                 page.motion_checkbox.setChecked(False)
-                self.assertFalse(page.preview.frame_timer.isActive())  # a still image, like Astro itself
+                self.assertFalse(page.preview.frame_timer.isActive())  # a still image, like Geko itself
                 page.motion_checkbox.setChecked(True)
                 window.side_nav.setCurrentRow(0)
                 self.assertFalse(page.preview.frame_timer.isActive())  # no animation work for a hidden section
 
-                page.character_combo.setCurrentIndex(page.character_combo.findData('astro'))
-                self.assertIn(previewed(), idle_frames('astro'))
+                page.character_combo.setCurrentIndex(page.character_combo.findData('geko'))
+                self.assertIn(previewed(), idle_frames('geko'))
             finally:
                 self._close(window)
 
@@ -2880,10 +2922,17 @@ class RoomRedesignTests(unittest.TestCase):
             try:
                 page = window.mascot_page
                 self.assertEqual(page.explanation.text(),
-                                 'Astro flota sobre Teams y muestra lo que pasa: grabando, capturando, procesando '
+                                 'Geko flota sobre Teams y muestra lo que pasa: grabando, capturando, procesando '
                                  'o si algo falló.')
                 self.assertEqual(page.tip_text.text(),
-                                 'Tip: haz clic en Astro para desplegar sus acciones: Grabar, Detener, Capturar y OCR.')
+                                 'Tip: haz clic en Geko para desplegar sus acciones: Grabar, Detener, Capturar y OCR.')
+                self.assertFalse(page.tip_icon.pixmap().isNull())  # a line icon, no bitmap bulb
+                self.assertEqual(page.look_title.text(), 'Geko')
+                self.assertEqual(page.show_checkbox.text(), 'Mostrar a Geko sobre las demás ventanas')
+                widgets = [w for w in page.findChildren(QLabel) + page.findChildren(QAbstractButton)
+                           if not page.header.isAncestorOf(w)]  # the header is the theme's
+                visible = [w.text() for w in widgets] + [w.toolTip() for w in widgets]
+                self.assertFalse([text for text in visible if 'Astro' in text])
             finally:
                 window.close()
 
@@ -3395,7 +3444,7 @@ class CallPromptUiTests(_DataDirUiCase):
         self.addCleanup(patcher.stop)
         return window
 
-    def test_astro_asks_whether_to_record_once_per_call_and_records_on_grabar(self):
+    def test_geko_asks_whether_to_record_once_per_call_and_records_on_grabar(self):
         window = self._window_in_call(self.TEAMS_IN_CALL)
         try:
             self.assertTrue(window._call_timer.interval() > 0)
@@ -3450,7 +3499,7 @@ class CallPromptUiTests(_DataDirUiCase):
         finally:
             window.close()
 
-    def test_with_astro_hidden_a_window_asks_instead(self):
+    def test_with_geko_hidden_a_window_asks_instead(self):
         window = self._window_in_call(self.TEAMS_IN_CALL)
         try:
             window.mascot_page.show_checkbox.setChecked(False)
@@ -3685,7 +3734,7 @@ class CallRecapUiTests(_DataDirUiCase):
             window.mascot.record_button.click()
             prompt = window._place_prompt
             self.assertEqual((zenith, daily), prompt.placement())  # one click when the guess is right
-            self.assertIn('Zenith › Daily', prompt.findChild(QLabel, 'fieldHint').text())
+            self.assertIn('Geko sugiere Zenith › Daily', prompt.findChild(QLabel, 'fieldHint').text())
             prompt.picker.set_placement(None, None)  # she picks the Cofre instead
             prompt.accept()
             window._start_recording.assert_called_once_with('Reunión rápida', None, None, name_from_teams=True,
@@ -3693,7 +3742,7 @@ class CallRecapUiTests(_DataDirUiCase):
         finally:
             window.close()
 
-    def test_while_recording_astro_or_the_status_line_says_it_alone(self):
+    def test_while_recording_geko_or_the_status_line_says_it_alone(self):
         self._last_daily()
         window = self._window_in_daily()
         try:
@@ -3756,7 +3805,7 @@ class CallEndPromptUiTests(_DataDirUiCase):
         self.users.return_value = self.TEAMS_HUNG_UP
         window._check_for_call()  # Teams let go of the microphone
 
-    def test_astro_offers_to_stop_once_when_the_call_ends(self):
+    def test_geko_offers_to_stop_once_when_the_call_ends(self):
         window = self._recording_window()
         try:
             self._hang_up(window)
@@ -3775,7 +3824,7 @@ class CallEndPromptUiTests(_DataDirUiCase):
             window.recorder = None
             window.close()
 
-    def test_with_astro_hidden_a_window_offers_to_stop(self):
+    def test_with_geko_hidden_a_window_offers_to_stop(self):
         window = self._recording_window()
         try:
             window.mascot_page.show_checkbox.setChecked(False)
@@ -4198,7 +4247,7 @@ class TasksSectionUiTests(_DataDirUiCase):
         finally:
             window.close()
 
-    def test_astro_sums_up_the_task_in_its_panel_and_can_say_it(self):
+    def test_geko_sums_up_the_task_in_its_panel_and_can_say_it(self):
         storage = Storage(self.data)
         self._meeting(storage, 'Kickoff', '| Revisar el contrato | Ana | lunes |\n| Migrar el CRM | Ana | viernes |\n')
         window = self._tasks_window(date(2026, 12, 1))
@@ -4208,10 +4257,13 @@ class TasksSectionUiTests(_DataDirUiCase):
             self._card(page, 'Migrar el CRM').clicked.emit()
             said = 'Vence en 3 días. Ana tiene 1 pendiente más. Su reunión dejó 1 pendiente más.'
             self.assertEqual(said, page.detail.context_value.text())
+            self.assertEqual('Que lo diga Geko', page.detail.astro_button.text())
+            self.assertIn('Geko dice', [label.text() for label in page.detail.context_row.findChildren(QLabel)])
+            self.assertTrue(page.detail.astro_button.toolTip().startswith('Geko lo dice'))
             page.detail.astro_button.click()
             self.assertEqual(said, window.mascot.bubble.text())
 
-            window.mascot_page.show_checkbox.setChecked(False)  # Astro hidden: the status line says it
+            window.mascot_page.show_checkbox.setChecked(False)  # Geko hidden: the status line says it
             page.detail.astro_button.click()
             self.assertEqual(said, window.status_label.text())
         finally:
@@ -4600,7 +4652,7 @@ class TasksSectionUiTests(_DataDirUiCase):
         finally:
             window.close()
 
-    def test_astro_says_which_tasks_are_due_today_every_morning(self):
+    def test_geko_says_which_tasks_are_due_today_every_morning(self):
         from datetime import datetime
         storage = Storage(self.data)
         self._meeting(storage, 'Seguimiento', '| Llamar al cliente | Bea | hoy |\n| Migrar el CRM | Luis | viernes |\n'
@@ -4628,7 +4680,7 @@ class TasksSectionUiTests(_DataDirUiCase):
         finally:
             window.close()
 
-    def test_on_start_astro_warns_about_overdue_tasks(self):
+    def test_on_start_geko_warns_about_overdue_tasks(self):
         storage = Storage(self.data)
         self._meeting(storage, 'Seguimiento', '| Llamar al cliente | Bea | hoy |\n| Migrar el CRM | Luis | viernes |\n')
         window = self._window()

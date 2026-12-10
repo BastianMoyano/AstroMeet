@@ -1028,6 +1028,10 @@ _ICON_PATHS = {
         '<path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>'
     ),
     "x": '<path d="M6 6l12 12"/><path d="M18 6 6 18"/>',
+    "lightbulb": (
+        '<path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5'
+        '.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/>'
+    ),
 }
 _FILLED_ICONS = {"stop"}
 OCR_INTERVAL_SECONDS = 60
@@ -1442,7 +1446,7 @@ class MainWindow(QMainWindow):
         self._call_end_watcher = CallEndWatcher()
         self._placeholder_title: tuple[str, str] | None = None  # (meeting, title) waiting for the Teams subject
         self._recapped = False  # the current call already had its recap of the previous meeting
-        self._call_question_until = 0.0  # while Astro asks "¿Quieres grabar?", its Grabar asks where first
+        self._call_question_until = 0.0  # while Geko asks "¿Quieres grabar?", its Grabar asks where first
         self._place_prompt: MoveMeetingDialog | None = None  # "¿Dónde grabo la reunión?"
         self._keep_place: str | None = None  # the recording whose place was chosen by hand: never filed by title
         self._call_prompt: QMessageBox | None = None
@@ -1484,7 +1488,7 @@ class MainWindow(QMainWindow):
         return " ".join(part for part in (said, owners, where) if part)
 
     def _warn_overdue_tasks(self, today: date | None = None) -> None:
-        """Say how many tasks are due today and overdue, in the status line and through Astro; nothing when none."""
+        """Say how many tasks are due today and overdue, in the status line and through Geko; nothing when none."""
         today = today or date.today()
         self._task_notice_day = today
         try:
@@ -1572,7 +1576,7 @@ class MainWindow(QMainWindow):
         guess = self._call_placement()
         if guess is not None:
             organization_id, project_id, label = guess
-            note = f"Astro sugiere {label}, por el título de la reunión."
+            note = f"Geko sugiere {label}, por el título de la reunión."
         else:
             organization_id, project_id, _problem = resolve_placement(self.store, settings)
             note = ""
@@ -1593,13 +1597,13 @@ class MainWindow(QMainWindow):
         self._start_recording(title, organization_id, project_id, name_from_teams=True, keep_place=True)
 
     def _ask_about_call(self, message: str, accept: str, reject: str, action, *, when_recording: bool) -> None:
-        """Astro asks with its actions unfolded (Grabar or Detener one click away); without Astro, a window asks."""
+        """Geko asks with its actions unfolded (Grabar or Detener one click away); without Geko, a window asks."""
         if self.mascot_page.settings().enabled:
             if not when_recording:
-                self._call_question_until = time.monotonic() + PROMPT_SECONDS  # Astro's Grabar answers it
+                self._call_question_until = time.monotonic() + PROMPT_SECONDS  # Geko's Grabar answers it
             self._astro_safely(self.mascot.ask_to_record, message)
             return
-        # Astro is hidden: a small window on top of the call asks instead, without blocking anything.
+        # Geko is hidden: a small window on top of the call asks instead, without blocking anything.
         if self._call_prompt is not None:
             self._call_prompt.close()
         prompt = QMessageBox(QMessageBox.Icon.Question, "Zenith Meet", message)
@@ -1863,7 +1867,7 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(60 * 1000, self.backup_card.run_if_due)
 
     def _build_mascot(self) -> QWidget:
-        """Astro (the floating mascot) and its Mascota section, both driven by data/mascot.json."""
+        """Geko (the floating mascot) and its Mascota section, both driven by data/mascot.json."""
         settings = load_mascot_settings(self.store.root)
         self.astro = AstroMachine(on_change=lambda: self._astro_safely(self.mascot.refresh))
         self._transcribed: set[str] = set()
@@ -1896,18 +1900,18 @@ class MainWindow(QMainWindow):
         self._mascot_character = settings.character
 
     def _say_about_task(self, text: str) -> None:
-        """«Que lo diga Astro» in Tareas: in Astro's bubble, or in the status line while Astro is hidden."""
+        """«Que lo diga Geko» in Tareas: in Geko's bubble, or in the status line while Geko is hidden."""
         if self.mascot_page.settings().enabled:
             self._astro_safely(self.mascot.say, text)
         else:
             self._set_status(text)
 
     def _astro_safely(self, action, *args, **kwargs) -> None:
-        """Astro only mirrors what happened: a failure in it must never affect recording."""
+        """Geko only mirrors what happened: a failure in it must never affect recording."""
         try:
             action(*args, **kwargs)
         except Exception as exc:  # noqa: BLE001 - the mascot is decoration over real work
-            print(f"Astro: {exc}", file=sys.stderr)
+            print(f"Geko: {exc}", file=sys.stderr)
 
 
     def _place_mascot_by_default(self) -> None:

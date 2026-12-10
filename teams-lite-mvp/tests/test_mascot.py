@@ -28,14 +28,16 @@ class MascotSettingsTests(unittest.TestCase):
 
     def test_settings_survive_a_save_and_load(self):
         with tempfile.TemporaryDirectory() as d:
+            (Path(d) / 'mascots' / 'nube').mkdir(parents=True)  # the user's own character
+            (Path(d) / 'mascots' / 'nube' / 'idle.png').write_bytes(b'png')
             saved = MascotSettings(enabled=False, title='Daily ventas', organization_id='org',
                                    project_id='proj', position=(120, 640), sound=False, motion=False,
-                                   scale=4, character='brasa', ask_on_call=False, ask_on_call_end=False,
+                                   scale=4, character='nube', ask_on_call=False, ask_on_call_end=False,
                                    recap_on_call=False)
             save_mascot_settings(d, saved)
 
             self.assertEqual(load_mascot_settings(d), saved)
-            self.assertEqual([p.name for p in Path(d).iterdir()], ['mascot.json'])  # no temporary file left
+            self.assertEqual(sorted(p.name for p in Path(d).iterdir()), ['mascot.json', 'mascots'])  # no .part left
 
     def test_damaged_or_odd_values_fall_back_field_by_field(self):
         with tempfile.TemporaryDirectory() as d:
@@ -53,17 +55,34 @@ class MascotSettingsTests(unittest.TestCase):
             self.assertIsNone(settings.project_id)  # a project only makes sense inside its organization
             self.assertIsNone(settings.position)
 
-    def test_astro_options_default_to_sound_motion_medium_size_and_astro(self):
+    def test_mascot_options_default_to_sound_motion_medium_size_and_geko(self):
         with tempfile.TemporaryDirectory() as d:
             settings = load_mascot_settings(d)
             self.assertEqual((settings.sound, settings.motion, settings.scale, settings.character),
-                             (True, True, 3, 'astro'))
+                             (True, True, 3, 'geko'))
             (Path(d) / 'mascot.json').write_text(json.dumps({
                 'sound': 0, 'motion': 'no', 'scale': 40, 'character': '../../evil',
             }), encoding='utf-8')
             settings = load_mascot_settings(d)
             self.assertEqual((settings.sound, settings.motion, settings.scale, settings.character),
-                             (True, True, 3, 'astro'))
+                             (True, True, 3, 'geko'))
+
+    def test_old_settings_with_a_retired_character_still_load_as_geko(self):
+        for retired in ('astro', 'aster', 'brasa'):
+            with self.subTest(character=retired), tempfile.TemporaryDirectory() as d:
+                (Path(d) / 'mascot.json').write_text(json.dumps({
+                    'enabled': False, 'title': 'Daily', 'scale': 5, 'character': retired,
+                }), encoding='utf-8')
+                settings = load_mascot_settings(d)
+                self.assertEqual((settings.enabled, settings.title, settings.scale, settings.character),
+                                 (False, 'Daily', 5, 'geko'))
+
+    def test_a_character_keeps_its_name_while_its_folder_exists(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / 'mascot.json').write_text(json.dumps({'character': 'brasa'}), encoding='utf-8')
+            (Path(d) / 'mascots' / 'brasa').mkdir(parents=True)  # the user drew their own Brasa
+            (Path(d) / 'mascots' / 'brasa' / 'idle.png').write_bytes(b'png')
+            self.assertEqual(load_mascot_settings(d).character, 'brasa')
 
 
 class ResolvePlacementTests(unittest.TestCase):
