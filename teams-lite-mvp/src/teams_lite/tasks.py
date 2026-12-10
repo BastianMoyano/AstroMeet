@@ -555,7 +555,7 @@ _SHORT_WEEKDAYS = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 
 
 def task_context(task: MeetingTask, tasks: list[MeetingTask], today: date) -> list[str]:
-    """What Astro says about a task, worked out here from `tasks` (no AI): how soon it is due or how late,
+    """What Geko says about a task, worked out here from `tasks` (no AI): how soon it is due or how late,
     how much else its owner and its meeting have pending, and what is missing (an owner, a solution)."""
     if task.done:
         if task.completed_in_meeting:

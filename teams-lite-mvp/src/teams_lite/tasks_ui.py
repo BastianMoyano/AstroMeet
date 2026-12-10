@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QStackedWidget,
     QToolButton,
     QVBoxLayout,
@@ -964,7 +965,7 @@ class TasksPage(QWidget):
         self.reload_filters()
 
     def _build_toolbar(self) -> QFrame:
-        """The counts, the Tareas/Decisiones switch, Exportar and Copiar para Teams, in one bar."""
+        """The counts and the Tareas/Semana/Decisiones switch, in one bar; its actions go in the filters row."""
         bar = QFrame()
         bar.setObjectName("statsBar")
         row = QHBoxLayout(bar)
@@ -973,6 +974,7 @@ class TasksPage(QWidget):
         self.pending_chip, self.overdue_chip, self.done_chip, self.decisions_chip = (QLabel() for _ in range(4))
         for chip in (self.pending_chip, self.overdue_chip, self.done_chip, self.decisions_chip):
             chip.setObjectName("statChip")
+            chip.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)  # a count is never cut
             row.addWidget(chip)
         self.overdue_chip.setObjectName("statChipWarning")
         divider = QFrame()
@@ -988,24 +990,34 @@ class TasksPage(QWidget):
             button.setCheckable(True)
             button.setObjectName("ghostButton")
             button.setIcon(_icon(icon, "#D6DEF7", 16))
+            button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             self._views.addButton(button)
             row.addWidget(button)
         self.tasks_button.setChecked(True)
         row.addStretch(1)
-        self.export_button = QPushButton("Exportar…")
-        self.export_button.setIcon(_icon("download", "#D6DEF7", 16))
-        self.export_button.setToolTip("Guarda las tareas y decisiones de este filtro en un archivo para Excel (CSV)")
-        row.addWidget(self.export_button)
-        self.copy_button = QPushButton("Copiar para Teams")
-        self.copy_button.setIcon(_icon("copy", "#D6DEF7", 16))
-        self.copy_button.setToolTip("Copia las tareas pendientes de este filtro como tabla, para pegarlas en un chat de Teams o en una tabla de Loop")
-        row.addWidget(self.copy_button)
-        self.copy_solved_button = QPushButton("Copiar resueltas")
-        self.copy_solved_button.setIcon(_icon("check", "#D6DEF7", 16))
-        self.copy_solved_button.setToolTip(
-            "Copia las tareas que muestra Hechas, con su solución, para pegarlas en un chat")
-        row.addWidget(self.copy_solved_button)
+        # The actions are icons beside «Añadir tarea»; each tooltip says what it does.
+        self.export_button = self._toolbar_action(
+            "download", "Exportar…",
+            "Exportar…: guarda las tareas y decisiones de este filtro en un archivo para Excel (CSV)")
+        self.copy_button = self._toolbar_action(
+            "copy", "Copiar para Teams",
+            "Copiar para Teams: copia las tareas pendientes de este filtro como tabla, para pegarlas en un chat "
+            "de Teams o en una tabla de Loop")
+        self.copy_solved_button = self._toolbar_action(
+            "check", "Copiar resueltas",
+            "Copiar resueltas: copia las tareas que muestra Hechas, con su solución, para pegarlas en un chat")
         return bar
+
+    @staticmethod
+    def _toolbar_action(icon: str, name: str, tooltip: str) -> QPushButton:
+        button = QPushButton()
+        button.setObjectName("iconButton")
+        button.setProperty("toolbar", True)  # framed, like the filters beside it
+        button.setIcon(_icon(icon, "#D6DEF7", 18))
+        button.setAccessibleName(name)
+        button.setToolTip(tooltip)
+        button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        return button
 
     def _build_week_view(self) -> QWidget:
         """Semana: the week's days from Monday to Friday, with Atrasadas first in the current week."""
@@ -1074,6 +1086,8 @@ class TasksPage(QWidget):
             combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
             filters.addWidget(combo)
         filters.addStretch(1)
+        for button in (self.export_button, self.copy_button, self.copy_solved_button):
+            filters.addWidget(button)
         self.add_button = QPushButton("Añadir tarea")
         self.add_button.setObjectName("primaryButton")
         self.add_button.setIcon(_icon("plus", "#FFFFFF", 16))

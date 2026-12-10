@@ -208,12 +208,12 @@ QFrame#statDivider {
     border: none;
 }
 QLabel#statChip, QLabel#statChipWarning {
-    padding: 6px 12px;
+    padding: 4px 10px;
     border: 1px solid #2B3F86;
     border-radius: 10px;
     background: rgba(20, 36, 100, 200);
     color: #F4F7FF;
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 600;
 }
 QLabel#statChipWarning {
@@ -734,6 +734,10 @@ QPushButton#iconButton {
     padding: 0;
     border: none;
     background: transparent;
+}
+QPushButton#iconButton[toolbar="true"] {
+    border: 1px solid #2B3F86;
+    background: rgba(16, 34, 104, 200);
 }
 QPushButton#iconButton:hover {
     background: #14215F;

@@ -3973,6 +3973,30 @@ class TasksSectionUiTests(_DataDirUiCase):
     def _card(page, text):
         return next(card for column in page.columns.values() for card in column.cards if card.task.text == text)
 
+    def test_the_tasks_toolbar_fits_its_texts_in_a_normal_window(self):
+        storage = Storage(self.data)
+        self._meeting(storage, 'Daily', '| Llamar al cliente | Bea | ayer |\n')
+        window = self._tasks_window(date(2026, 12, 1))
+        try:
+            # 1400 px with Segoe UI; the offscreen test font is about a seventh wider.
+            window.resize(1600, 860)
+            window.show()
+            window.side_nav.setCurrentRow(2)
+            for _ in range(5):  # the counts change the chips, then the layout settles
+                self.application.processEvents()
+            page = window.tasks_page
+            for widget in (page.pending_chip, page.overdue_chip, page.done_chip, page.decisions_chip,
+                           page.tasks_button, page.week_button, page.decisions_button):
+                if widget.isVisible():  # «0 vencidas» hides
+                    self.assertGreaterEqual(widget.width(), widget.sizeHint().width(), widget.text())
+            for button in (page.export_button, page.copy_button, page.copy_solved_button):
+                self.assertEqual(button.text(), '')  # an icon, explained by its tooltip
+                self.assertTrue(button.toolTip())
+                self.assertTrue(button.accessibleName())
+                self.assertGreaterEqual(button.width(), button.sizeHint().width(), button.accessibleName())
+        finally:
+            window.close()
+
     def test_tasks_section_is_a_kanban_board_that_filters_and_marks_tasks_done(self):
         from teams_lite.tasks import load_done
         storage = Storage(self.data)
